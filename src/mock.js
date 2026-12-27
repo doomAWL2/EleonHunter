@@ -149,7 +149,7 @@ export function createMock() {
       log("Open data folder is only available in the desktop app.");
     },
     async getVersion() {
-      return "0.2.0";
+      return "0.2.1";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -158,13 +158,13 @@ export function createMock() {
         return {
           available: true,
           current: "0.2.0",
-          latest: "0.2.1",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.2.1/EleonHunter-Setup-x64.exe",
+          latest: "0.2.2",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.2.2/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.2.0", latest: "0.2.0", url: null, size: 0, notes: null };
+      return { available: false, current: "0.2.1", latest: "0.2.1", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {

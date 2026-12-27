@@ -66,7 +66,13 @@ pub fn check() -> Result<UpdateInfo, String> {
     let headers = format!(
         "User-Agent: EleonHunter/{current}\r\nAccept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
     );
-    let body = http::get(LATEST_RELEASE_URL, &headers, 2_000_000)?;
+    let body = http::get(LATEST_RELEASE_URL, &headers, 2_000_000).map_err(|e| {
+        if e.contains("code 403") || e.contains("code 429") {
+            format!("{e} GitHub is busy or its limit for this network was reached. Try again in a few minutes.")
+        } else {
+            e
+        }
+    })?;
     let text = String::from_utf8_lossy(&body);
     let json: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| format!("GitHub sent an answer that could not be read: {e}"))?;
@@ -249,13 +255,26 @@ mod http {
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::*;
 
-    /// Owns a WinHTTP handle and closes it on drop.
-    struct Handle(*mut c_void);
-    impl Drop for Handle {
+    /// One HTTPS GET request. WinHTTP needs the session, connection and request
+    /// handles to stay open while the body is read (closing the connection
+    /// handle cancels the read with error 12017). They are closed on drop in
+    /// the right order: request, then connection, then session.
+    struct Conn {
+        session: *mut c_void,
+        connect: *mut c_void,
+        request: *mut c_void,
+    }
+    impl Drop for Conn {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    let _ = WinHttpCloseHandle(self.0);
+            unsafe {
+                if !self.request.is_null() {
+                    let _ = WinHttpCloseHandle(self.request);
+                }
+                if !self.connect.is_null() {
+                    let _ = WinHttpCloseHandle(self.connect);
+                }
+                if !self.session.is_null() {
+                    let _ = WinHttpCloseHandle(self.session);
                 }
             }
         }
@@ -265,9 +284,29 @@ mod http {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    fn net_error(what: &str) -> String {
-        let code = unsafe { windows::Win32::Foundation::GetLastError().0 };
-        format!("{what} failed (Windows error {code}). Check your internet connection and try again.")
+    /// Plain words for a failed WinHTTP call. `what` is the function name and
+    /// `code` is the Windows error (for example 12029 = cannot connect).
+    fn net_error(what: &str, code: u32) -> String {
+        let hint = match code {
+            12002 => "GitHub did not answer in time",
+            12007 => "The GitHub address could not be found",
+            12017 => "The connection closed too early",
+            12029 => "No connection to GitHub could be made",
+            12030 | 12152 => "The connection was closed by the server or by a proxy, firewall or VPN",
+            12175 | 12157 => "The secure connection to GitHub failed",
+            _ => "The request failed",
+        };
+        format!("{hint} ({what}, Windows error {code}). Check your internet connection and try again.")
+    }
+
+    /// Run a WinHTTP call and read the Windows error when it fails.
+    fn check(what: &str, ok: bool) -> Result<(), String> {
+        if ok {
+            Ok(())
+        } else {
+            let code = unsafe { windows::Win32::Foundation::GetLastError().0 };
+            Err(net_error(what, code))
+        }
     }
 
     fn query_u32(request: *mut c_void, info: u32) -> Option<u32> {
@@ -286,9 +325,10 @@ mod http {
         ok.ok().map(|_| value)
     }
 
-    /// Open a GET request and return the request handle plus the size the
-    /// server announced (0 when it did not say).
-    fn open(url: &str, headers: &str) -> Result<(Handle, u64), String> {
+    /// Open a GET request and return the open connection plus the size the
+    /// server announced (0 when it did not say). Follows redirects (GitHub
+    /// release files redirect to a file server).
+    fn open(url: &str, headers: &str) -> Result<(Conn, u64), String> {
         let parsed = url::Url::parse(url).map_err(|_| "The update link is not valid.".to_string())?;
         if parsed.scheme() != "https" {
             return Err("The update link must use https.".to_string());
@@ -303,8 +343,14 @@ mod http {
             target.push_str(query);
         }
 
+        let mut conn = Conn {
+            session: std::ptr::null_mut(),
+            connect: std::ptr::null_mut(),
+            request: std::ptr::null_mut(),
+        };
+
         let agent = wide(&format!("EleonHunter/{}", env!("CARGO_PKG_VERSION")));
-        let session = unsafe {
+        conn.session = unsafe {
             WinHttpOpen(
                 PCWSTR(agent.as_ptr()),
                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -313,33 +359,31 @@ mod http {
                 0,
             )
         };
-        if session.is_null() {
-            return Err(net_error("WinHttpOpen"));
+        if conn.session.is_null() {
+            let code = unsafe { windows::Win32::Foundation::GetLastError().0 };
+            return Err(net_error("WinHttpOpen", code));
         }
-        let session = Handle(session);
         let timeout = 20_000u32.to_le_bytes();
+        let redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS.to_le_bytes();
         unsafe {
-            let _ = WinHttpSetOption(Some(session.0), WINHTTP_OPTION_CONNECT_TIMEOUT, Some(&timeout));
-            let _ = WinHttpSetOption(Some(session.0), WINHTTP_OPTION_RECEIVE_TIMEOUT, Some(&timeout));
-            let _ = WinHttpSetOption(
-                Some(session.0),
-                WINHTTP_OPTION_REDIRECT_POLICY,
-                Some(&WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS.to_le_bytes()),
-            );
+            let _ = WinHttpSetOption(Some(conn.session), WINHTTP_OPTION_CONNECT_TIMEOUT, Some(&timeout));
+            let _ = WinHttpSetOption(Some(conn.session), WINHTTP_OPTION_RECEIVE_TIMEOUT, Some(&timeout));
+            let _ = WinHttpSetOption(Some(conn.session), WINHTTP_OPTION_SEND_TIMEOUT, Some(&timeout));
+            let _ = WinHttpSetOption(Some(conn.session), WINHTTP_OPTION_REDIRECT_POLICY, Some(&redirect));
         }
 
         let host_w = wide(&host);
         let port = parsed.port_or_known_default().unwrap_or(443);
-        let connect = unsafe { WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), port, 0) };
-        if connect.is_null() {
-            return Err(net_error("WinHttpConnect"));
+        conn.connect = unsafe { WinHttpConnect(conn.session, PCWSTR(host_w.as_ptr()), port, 0) };
+        if conn.connect.is_null() {
+            let code = unsafe { windows::Win32::Foundation::GetLastError().0 };
+            return Err(net_error("WinHttpConnect", code));
         }
-        let connect = Handle(connect);
 
         let target_w = wide(&target);
-        let request = unsafe {
+        conn.request = unsafe {
             WinHttpOpenRequest(
-                connect.0,
+                conn.connect,
                 windows::core::w!("GET"),
                 PCWSTR(target_w.as_ptr()),
                 PCWSTR::null(),
@@ -348,32 +392,35 @@ mod http {
                 WINHTTP_FLAG_SECURE,
             )
         };
-        if request.is_null() {
-            return Err(net_error("WinHttpOpenRequest"));
+        if conn.request.is_null() {
+            let code = unsafe { windows::Win32::Foundation::GetLastError().0 };
+            return Err(net_error("WinHttpOpenRequest", code));
         }
-        let request = Handle(request);
+        // Also ask for redirects on the request handle itself.
+        unsafe {
+            let _ = WinHttpSetOption(Some(conn.request), WINHTTP_OPTION_REDIRECT_POLICY, Some(&redirect));
+        }
 
         let header_w: Vec<u16> = headers.encode_utf16().collect();
-        unsafe {
-            WinHttpSendRequest(request.0, Some(&header_w), None, 0, 0, 0)
-                .map_err(|_| net_error("WinHttpSendRequest"))?;
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut())
-                .map_err(|_| net_error("WinHttpReceiveResponse"))?;
-        }
+        let sent = unsafe { WinHttpSendRequest(conn.request, Some(&header_w), None, 0, 0, 0) };
+        check("WinHttpSendRequest", sent.is_ok())?;
+        let received = unsafe { WinHttpReceiveResponse(conn.request, std::ptr::null_mut()) };
+        check("WinHttpReceiveResponse", received.is_ok())?;
+
         let status = query_u32(
-            request.0,
+            conn.request,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
         )
         .unwrap_or(0);
         if !(200..300).contains(&status) {
-            return Err(format!("The download server answered with code {status}."));
+            return Err(format!("The server answered with code {status}."));
         }
         let total = query_u32(
-            request.0,
+            conn.request,
             WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
         )
         .unwrap_or(0) as u64;
-        Ok((request, total))
+        Ok((conn, total))
     }
 
     fn read_loop(
@@ -383,15 +430,15 @@ mod http {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let mut read: u32 = 0;
-            unsafe {
+            let got = unsafe {
                 WinHttpReadData(
                     request,
                     buf.as_mut_ptr() as *mut c_void,
                     buf.len() as u32,
                     &mut read,
                 )
-            }
-            .map_err(|_| net_error("WinHttpReadData"))?;
+            };
+            check("WinHttpReadData", got.is_ok())?;
             if read == 0 {
                 break;
             }
@@ -402,9 +449,9 @@ mod http {
 
     /// GET a small document (the GitHub release information).
     pub fn get(url: &str, headers: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-        let (request, _total) = open(url, headers)?;
+        let (conn, _total) = open(url, headers)?;
         let mut out = Vec::new();
-        read_loop(request.0, |chunk| {
+        read_loop(conn.request, |chunk| {
             if out.len() + chunk.len() > max_bytes {
                 return Err("The server answer is too large.".to_string());
             }
@@ -422,11 +469,11 @@ mod http {
         dest: &Path,
         mut on_progress: impl FnMut(u64, u64),
     ) -> Result<(u64, u64), String> {
-        let (request, total) = open(url, headers)?;
+        let (conn, total) = open(url, headers)?;
         let mut file =
             File::create(dest).map_err(|e| format!("Could not create the setup file: {e}"))?;
         let mut got: u64 = 0;
-        read_loop(request.0, |chunk| {
+        read_loop(conn.request, |chunk| {
             file.write_all(chunk)
                 .map_err(|e| format!("Could not write the setup file: {e}"))?;
             got += chunk.len() as u64;
