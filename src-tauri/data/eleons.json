@@ -1,5 +1,5 @@
 {
-  "note": "Starter catalog for Eleon Hunter. Add your own entries and sprites. See data/README.md in the repository. The small starter set below is a short quote from eleonadventure.com with a link; the full Eleon list is not copied.",
+  "note": "Starter catalog for Eleon Hunter. Add your own entries. Sprites are loaded live from eleonadventure.com (no images are copied into the app). See data/README.md in the repository.",
   "source": "https://eleonadventure.com/",
   "eleons": [
     {
@@ -9,7 +9,7 @@
       "rarity": "Mythical",
       "catchable": true,
       "location": "Hollow Overgrown (secret quest, then under 0.1% in the grass)",
-      "sprite": ""
+      "sprite": "https://eleonadventure.com/images/eleons/puppetear.webp"
     },
     {
       "name": "Swordvereign",
@@ -17,7 +17,7 @@
       "rarity": "Legendary",
       "catchable": true,
       "location": "Bloombright Ruins (Legendary)",
-      "sprite": ""
+      "sprite": "https://eleonadventure.com/images/eleons/swordvereign.webp"
     },
     {
       "name": "Aquietus",
@@ -25,7 +25,7 @@
       "rarity": "Legendary",
       "catchable": false,
       "location": "",
-      "sprite": ""
+      "sprite": "https://eleonadventure.com/images/eleons/aquietus.webp"
     },
     {
       "name": "Vinuki",
@@ -33,7 +33,7 @@
       "rarity": "Starter",
       "catchable": false,
       "location": "Chosen at the start",
-      "sprite": ""
+      "sprite": "https://eleonadventure.com/images/eleons/vinuki.webp"
     },
     {
       "name": "Scoraptor",
@@ -41,7 +41,7 @@
       "rarity": "Starter",
       "catchable": false,
       "location": "Chosen at the start",
-      "sprite": ""
+      "sprite": "https://eleonadventure.com/images/eleons/scoraptor.webp"
     },
     {
       "name": "Cascub",
@@ -49,7 +49,7 @@
       "rarity": "Starter",
       "catchable": false,
       "location": "Chosen at the start",
-      "sprite": ""
+      "sprite": "https://eleonadventure.com/images/eleons/cascub.webp"
     }
   ]
 }

@@ -51,12 +51,20 @@ the page shows as catchable, even when that Eleon is not in `eleons.json`.
 | `rarity`    | no       | Free text. `Mythical` and `Legendary` are used for the empty-search suggestions. |
 | `catchable` | yes      | `true` only if you can meet it in the wild. Only catchable Eleons can be selected for hunting. |
 | `location`  | no       | Where it can be found. |
-| `sprite`    | no       | Path relative to the data folder (PNG, WebP, JPEG or GIF), or a `data:image/...` URL. Leave empty for a letter tile. |
+| `sprite`    | no       | One of: a `https://` link to an image (the starter file links `https://eleonadventure.com/images/eleons/<name-lowercase>.webp`), a path relative to the data folder (PNG, WebP, JPEG or GIF), or a `data:image/...` URL. Leave empty for a letter tile. |
 
 Entries with `catchable: false` still show up in search (dimmed, marked
 "Not catchable") so you can see the difference, but they cannot be hunted.
 
 ## Sprites
 
-Sprites are artwork of Eleon Co. Do not copy the wiki's images into this
-folder without permission. Use screenshots or images you are allowed to use.
+The starter file does not contain any sprite files. Each entry links to the
+image on eleonadventure.com (for example
+`https://eleonadventure.com/images/eleons/puppetear.webp`), and the app loads
+it live, the same way a browser does. If the link does not load (offline, or
+the file was renamed), the card shows a letter tile instead.
+
+To add another Eleon, open its pedia page on the wiki and use the image link
+shown there (`/images/eleons/<slug>.webp`) as the `sprite` value, with
+`https://eleonadventure.com` in front. You can also point `sprite` at your
+own image file in this folder instead. Eleons artwork belongs to Eleon Co.

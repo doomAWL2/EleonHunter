@@ -1,0 +1,87 @@
+# Builds the Windows installer and the portable zip for Eleon Hunter.
+# Trigger: push a tag like v0.1.0, or run the workflow by hand.
+name: Release (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+    # Fallback when tags cannot be pushed from the build environment.
+    branches:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install UI dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build the app and the installer
+        run: npx tauri build
+
+      - name: Make the portable zip
+        run: |
+          set -e
+          STAGE="EleonHunter-Portable"
+          rm -rf "$STAGE" && mkdir "$STAGE"
+          EXE="src-tauri/target/release/eleon-hunter.exe"
+          [ -f "$EXE" ] || EXE="src-tauri/target/release/Eleon Hunter.exe"
+          cp "$EXE" "$STAGE/Eleon Hunter.exe"
+          printf '%s\r\n' \
+            "Eleon Hunter - portable copy" \
+            "" \
+            "Run 'Eleon Hunter.exe'. It needs Microsoft Edge WebView2, which comes with Windows 10 and 11." \
+            "The Wiki tab and the sprites in the Hunter load from eleonadventure.com, so you need an internet connection." \
+            "" \
+            "The program sends normal keyboard and mouse input and reads the screen with the Windows OCR." \
+            "It has no network code of its own and writes only its own data file (eleons.json) in %APPDATA%\\com.eleonhunter.app." \
+            "" \
+            "Free software under the GNU AGPL v3.0 or later. Source: https://github.com/doomAWL2/EleonHunter" \
+            > "$STAGE/README.txt"
+          cp LICENSE "$STAGE/LICENSE.txt"
+          powershell -NoProfile -Command "Compress-Archive -Path 'EleonHunter-Portable/*' -DestinationPath 'EleonHunter-Portable-x64.zip' -Force"
+
+      - name: Collect release files
+        run: |
+          set -e
+          cp "src-tauri/target/release/bundle/nsis/"*-setup.exe "EleonHunter-Setup-x64.exe"
+          ls -la EleonHunter-Setup-x64.exe EleonHunter-Portable-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eleon-hunter-windows
+          path: |
+            EleonHunter-Setup-x64.exe
+            EleonHunter-Portable-x64.zip
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }} - Eleon Hunter
+          body_path: .github/release-notes/${{ github.ref_name }}.md
+          files: |
+            EleonHunter-Setup-x64.exe
+            EleonHunter-Portable-x64.zip

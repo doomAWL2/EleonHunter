@@ -23,8 +23,8 @@ plain HTML/CSS/JS for the local UI.
 
 ![Eleon Hunter — Hunter page](docs/screenshot-hunter.png)
 
-The screenshot shows the Hunter page in the browser preview (mock data and
-letter tiles for sprites; no sprite images are bundled).
+The screenshot shows the Hunter page in the browser preview; the cards use the
+sprites from eleonadventure.com.
 
 ## What the macro does
 
@@ -53,11 +53,11 @@ Eleon that does not appear in the wild.
 
 ## Quick start (Windows 10 / 11)
 
-1. Get the installer: the v0.1.0 release is a source snapshot, so build it
-   once on your Windows PC (takes a few minutes, see
-   [Build from source](#build-from-source)) and run
-   `src-tauri/target/release/bundle/nsis/Eleon Hunter_0.1.0_x64-setup.exe`.
-   (No prebuilt installer is attached to v0.1.0.)
+1. Download `EleonHunter-Setup-x64.exe` (installer) or
+   `EleonHunter-Portable-x64.zip` (unzip and run `Eleon Hunter.exe`) from the
+   [v0.1.0 release](https://github.com/doomAWL2/EleonHunter/releases/tag/v0.1.0).
+   No Python or other runtime is needed. The release files are built on a
+   Windows runner by [.github/workflows/release.yml](.github/workflows/release.yml).
 2. Start **Eleon Hunter**, open **Hunter**, pick a catchable Eleon.
 3. Start Eleons on Roblox, stand in a grass patch, keep the game in front.
 4. Press **F6** (or click **Play** in the app). Press **F7** (or **Stop**) to
@@ -91,8 +91,12 @@ game, or asking for permission. So:
   to the page in your own app is a client-side addition; nothing is copied.
 - The starter `eleons.json` has only six entries quoted from the site's public
   pages with a link, enough to try the program.
-- Add your own entries and sprites (images you are allowed to use; Eleons
-  artwork belongs to Eleon Co.).
+- **Sprites are not bundled.** Each entry of the starter file links to the
+  image on the site, for example
+  `https://eleonadventure.com/images/eleons/puppetear.webp`, and the app loads
+  it live, the same way a browser does. If a link does not load, the card
+  shows a letter tile.
+- Add your own entries in the same format (see [data/README.md](data/README.md)).
 - The Wiki's Hunt button works for **any** catchable Eleon the page shows, even
   if it is not in your `eleons.json`.
 
@@ -106,7 +110,8 @@ boring on purpose:
 - **No network code of its own.** It does not download anything, does not
   auto-update, has no analytics and no telemetry. The only network activity is
   the wiki webview loading eleonadventure.com (and its fonts/ads, like a
-  normal browser) while you are on the Wiki tab.
+  normal browser) and the Hunter loading the sprite images linked in
+  `eleons.json` from eleonadventure.com. The UI font is bundled in the app.
 - **No files touched outside the app's own data folder.** It reads and writes
   only `eleons.json` there.
 - **Normal input only.** It sends ordinary keyboard and mouse input

@@ -1,6 +1,9 @@
 // In-memory stand-in for the Rust backend, used only when the UI runs in a normal browser tab
 // (Vite preview). It simulates a short hunt so the whole interface can be tried without Windows.
 
+// Sprites are loaded live from the wiki's image folder, like the real catalog does.
+const spriteUrl = (slug) => `https://eleonadventure.com/images/eleons/${slug}.webp`;
+
 const SAMPLE_ELEONS = [
   {
     name: "Puppetear",
@@ -9,7 +12,7 @@ const SAMPLE_ELEONS = [
     rarity: "Mythical",
     catchable: true,
     location: "Hollow Overgrown (secret quest, then under 0.1% in the grass)",
-    sprite: "",
+    sprite: spriteUrl("puppetear"),
   },
   {
     name: "Swordvereign",
@@ -18,12 +21,12 @@ const SAMPLE_ELEONS = [
     rarity: "Legendary",
     catchable: true,
     location: "Bloombright Ruins (Legendary)",
-    sprite: "",
+    sprite: spriteUrl("swordvereign"),
   },
-  { name: "Aquietus", number: null, types: [], rarity: "Legendary", catchable: false, location: "", sprite: "" },
-  { name: "Vinuki", number: null, types: ["flora"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: "" },
-  { name: "Scoraptor", number: null, types: ["fire"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: "" },
-  { name: "Cascub", number: null, types: ["water"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: "" },
+  { name: "Aquietus", number: null, types: [], rarity: "Legendary", catchable: false, location: "", sprite: spriteUrl("aquietus") },
+  { name: "Vinuki", number: null, types: ["flora"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: spriteUrl("vinuki") },
+  { name: "Scoraptor", number: null, types: ["fire"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: spriteUrl("scoraptor") },
+  { name: "Cascub", number: null, types: ["water"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: spriteUrl("cascub") },
 ];
 
 const SAMPLE_SOURCE = "https://eleonadventure.com/";
