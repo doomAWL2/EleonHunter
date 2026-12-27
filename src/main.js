@@ -1,0 +1,908 @@
+import "./styles.css";
+import { api } from "./bridge.js";
+import { icons } from "./icons.js";
+import { TYPES, TYPE_ORDER, typeInfo, hexToRgba, lighten } from "./types.js";
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = {
+  view: "hunter",
+  sidebarOpen: true,
+  catalog: { eleons: [], source: "", note: "" },
+  query: "",
+  typeFilter: null,
+  catchableOnly: false,
+  selectedKey: null,
+  hunt: { running: false, armed: false, target: null, status: "Ready", encounters: 0, found: false },
+  logs: [],
+  error: "",
+};
+
+const els = {};
+const unlisteners = [];
+let fullscreenOn = false;
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function iconSpan(name, cls = "ico") {
+  const span = el("span", cls);
+  span.innerHTML = icons[name] || "";
+  return span;
+}
+
+function errText(err) {
+  if (!err) return "Unknown error";
+  if (typeof err === "string") return err;
+  return err.message || String(err);
+}
+
+function hydrateIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach((node) => {
+    const name = node.getAttribute("data-icon");
+    if (name && icons[name]) node.innerHTML = icons[name];
+  });
+}
+
+function entryKey(entry) {
+  return String(entry && entry.name ? entry.name : "").trim().toLowerCase();
+}
+
+function normalizeEntry(raw) {
+  const e = raw && typeof raw === "object" ? raw : {};
+  const name = typeof e.name === "string" ? e.name.trim() : "";
+  const rawTypes = Array.isArray(e.types) ? e.types : [];
+  const types = [...new Set(rawTypes.map((t) => String(t).trim().toLowerCase()).filter((t) => TYPES[t]))];
+  let number = null;
+  if (typeof e.number === "number" && Number.isFinite(e.number)) number = e.number;
+  else if (typeof e.number === "string" && e.number.trim() !== "" && Number.isFinite(Number(e.number))) {
+    number = Number(e.number);
+  }
+  return {
+    name,
+    number,
+    types,
+    rarity: typeof e.rarity === "string" ? e.rarity.trim() : "",
+    catchable: e.catchable === true,
+    location: typeof e.location === "string" ? e.location.trim() : "",
+    sprite: typeof e.sprite === "string" ? e.sprite.trim() : "",
+    fromWiki: e.fromWiki === true,
+  };
+}
+
+function normalizeCatalog(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const list = Array.isArray(src.eleons) ? src.eleons : [];
+  const eleons = list.map(normalizeEntry).filter((e) => e.name);
+  return {
+    eleons,
+    source: typeof src.source === "string" ? src.source : "",
+    note: typeof src.note === "string" ? src.note : "",
+  };
+}
+
+function selectedEntry() {
+  if (!state.selectedKey) return null;
+  return state.catalog.eleons.find((e) => entryKey(e) === state.selectedKey) || null;
+}
+
+// ---------------------------------------------------------------------------
+// Toast-free logging
+// ---------------------------------------------------------------------------
+function addLog(line) {
+  const text = String(line ?? "").trimEnd();
+  if (!text) return;
+  for (const part of text.split(/\r?\n/)) {
+    state.logs.push(part);
+    if (els.logBox) els.logBox.append(el("div", "log-line", part));
+  }
+  while (state.logs.length > 200) {
+    state.logs.shift();
+    if (els.logBox && els.logBox.firstElementChild) els.logBox.firstElementChild.remove();
+  }
+  if (els.logBox) els.logBox.scrollTop = els.logBox.scrollHeight;
+}
+
+// ---------------------------------------------------------------------------
+// Chrome (top bar + sidebar)
+// ---------------------------------------------------------------------------
+function setupChrome() {
+  if (api.isTauri) document.documentElement.classList.add("tauri");
+  hydrateIcons(document);
+  els.brandLogo = document.getElementById("brandLogo");
+  if (els.brandLogo) els.brandLogo.innerHTML = icons.logo;
+
+  els.sidebarToggle = document.getElementById("sidebarToggle");
+  els.sidebarClose = document.getElementById("sidebarClose");
+  els.fullscreenBtn = document.getElementById("fullscreenBtn");
+  els.openDataBtn = document.getElementById("openDataBtn");
+  els.content = document.getElementById("content");
+  els.navItems = [...document.querySelectorAll(".nav-item")];
+
+  els.sidebarToggle.addEventListener("click", () => setSidebar(!state.sidebarOpen));
+  els.sidebarClose.addEventListener("click", () => setSidebar(false));
+  els.fullscreenBtn.addEventListener("click", toggleFullscreen);
+  els.openDataBtn.addEventListener("click", () => {
+    Promise.resolve()
+      .then(() => api.openDataFolder())
+      .catch((err) => addLog(`Could not open the data folder: ${errText(err)}`));
+  });
+
+  for (const btn of els.navItems) {
+    btn.addEventListener("click", () => {
+      const next = btn.getAttribute("data-view");
+      if (next === "wiki" || next === "hunter") applyView(next, true);
+    });
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "F11") {
+      e.preventDefault();
+      toggleFullscreen();
+    }
+  });
+
+  renderFullscreenButton();
+}
+
+function renderFullscreenButton() {
+  if (!els.fullscreenBtn) return;
+  els.fullscreenBtn.innerHTML = fullscreenOn ? icons.compress : icons.expand;
+  els.fullscreenBtn.title = fullscreenOn ? "Exit fullscreen (F11)" : "Toggle fullscreen (F11)";
+  els.fullscreenBtn.setAttribute("aria-label", fullscreenOn ? "Exit fullscreen" : "Toggle fullscreen");
+  els.fullscreenBtn.setAttribute("aria-pressed", fullscreenOn ? "true" : "false");
+}
+
+async function toggleFullscreen() {
+  try {
+    const on = await api.toggleFullscreen();
+    fullscreenOn = !!on;
+  } catch (err) {
+    addLog(`Fullscreen failed: ${errText(err)}`);
+  }
+  renderFullscreenButton();
+}
+
+function setSidebar(open, notify = true) {
+  state.sidebarOpen = !!open;
+  document.body.classList.toggle("sidebar-closed", !state.sidebarOpen);
+  const toggle = els.sidebarToggle;
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", state.sidebarOpen ? "true" : "false");
+    toggle.title = state.sidebarOpen ? "Hide sidebar" : "Show sidebar";
+  }
+  if (notify) {
+    Promise.resolve()
+      .then(() => api.setSidebar(state.sidebarOpen))
+      .catch(() => {});
+  }
+}
+
+function renderView() {
+  document.body.dataset.view = state.view;
+  for (const btn of els.navItems) {
+    const active = btn.getAttribute("data-view") === state.view;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  }
+}
+
+function applyView(view, notify = true) {
+  if (view !== "wiki" && view !== "hunter") return;
+  state.view = view;
+  renderView();
+  if (notify) {
+    Promise.resolve()
+      .then(() => api.setView(view))
+      .catch((err) => addLog(`Could not switch page: ${errText(err)}`));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Views (built once, then updated)
+// ---------------------------------------------------------------------------
+function buildViews() {
+  buildHunterView();
+  buildWikiView();
+}
+
+function buildHunterView() {
+  const view = el("div", "hunter-view");
+
+  const head = el("div", "page-head");
+  head.append(
+    el("h1", "page-title", "Hunter"),
+    el("p", "page-sub", "Pick an Eleon, stand in a grass patch, then press F6 — or click Play.")
+  );
+
+  const grid = el("div", "hunter-grid");
+  const left = el("div", "hunter-left");
+
+  // --- search panel ---
+  const searchPanel = el("section", "search-panel");
+  const searchWrap = el("div", "search-wrap");
+  searchWrap.append(iconSpan("search", "search-ico"));
+  const input = el("input", "search-input");
+  input.id = "searchInput";
+  input.type = "text";
+  input.placeholder = "Search Eleons by name…";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Search Eleons by name");
+  const clearBtn = el("button", "icon-btn small clear-btn");
+  clearBtn.type = "button";
+  clearBtn.title = "Clear search";
+  clearBtn.setAttribute("aria-label", "Clear search");
+  clearBtn.innerHTML = icons.x;
+  clearBtn.hidden = true;
+  searchWrap.append(input, clearBtn);
+  const chips = el("div", "chips");
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "Filter by type");
+  searchPanel.append(searchWrap, chips);
+
+  // --- results ---
+  const rHead = el("div", "results-head");
+  const rTitle = el("h2", "results-title", "Results");
+  const rCount = el("span", "count-pill", "0");
+  const rSub = el("p", "sub-note", "");
+  rHead.append(rTitle, rCount, rSub);
+  const results = el("div", "results");
+  left.append(searchPanel, rHead, results);
+
+  // --- control panel ---
+  const panel = el("aside", "control-panel");
+  panel.setAttribute("aria-label", "Selected Eleon and hunt controls");
+  const selectedInfo = el("div", "selected-info");
+
+  const controls = el("div", "controls");
+  const playBtn = el("button", "btn play");
+  playBtn.id = "playBtn";
+  playBtn.type = "button";
+  playBtn.innerHTML = `${icons.play}<span>Play</span><kbd>F6</kbd>`;
+  const stopBtn = el("button", "btn stop");
+  stopBtn.id = "stopBtn";
+  stopBtn.type = "button";
+  stopBtn.innerHTML = `${icons.stop}<span>Stop</span><kbd>F7</kbd>`;
+  controls.append(playBtn, stopBtn);
+
+  const errorBox = el("div", "error-box");
+  errorBox.hidden = true;
+  errorBox.setAttribute("role", "alert");
+
+  const statusRow = el("div", "status-row");
+  const statusDot = el("span", "status-dot idle");
+  const statusText = el("span", "status-text", "Ready");
+  statusRow.append(statusDot, statusText);
+
+  const counter = el("div", "encounter-box");
+  const encounterCount = el("span", "encounter-count", "0");
+  encounterCount.id = "encounterCount";
+  counter.append(encounterCount, el("span", "encounter-label", "encounters"));
+
+  const foundBanner = el("div", "found-banner");
+  foundBanner.hidden = true;
+  foundBanner.setAttribute("role", "status");
+  foundBanner.innerHTML = `${icons.spark}<span>Found! Macro stopped. Go catch it!</span>`;
+
+  const logWrap = el("div", "log-wrap");
+  logWrap.append(el("div", "log-title", "Activity"));
+  const logBox = el("div", "log-box");
+  logBox.setAttribute("role", "log");
+  logBox.setAttribute("aria-live", "polite");
+  logWrap.append(logBox);
+
+  panel.append(
+    el("div", "panel-title", "Selected Eleon"),
+    selectedInfo,
+    controls,
+    errorBox,
+    statusRow,
+    counter,
+    foundBanner,
+    logWrap,
+    el(
+      "p",
+      "panel-note",
+      "The game must be in the foreground while hunting. F6 starts and F7 stops from anywhere."
+    )
+  );
+
+  grid.append(left, panel);
+  view.append(head, grid);
+  els.content.append(view);
+
+  Object.assign(els, {
+    hunterView: view,
+    searchInput: input,
+    clearSearch: clearBtn,
+    chips,
+    resultsTitle: rTitle,
+    resultsCount: rCount,
+    resultsSub: rSub,
+    results,
+    controlPanel: panel,
+    selectedInfo,
+    playBtn,
+    stopBtn,
+    errorBox,
+    statusDot,
+    statusText,
+    encounterCount,
+    foundBanner,
+    logBox,
+  });
+
+  // --- event wiring ---
+  input.addEventListener("input", () => {
+    state.query = input.value;
+    clearBtn.hidden = state.query.length === 0;
+    renderResults();
+  });
+  clearBtn.addEventListener("click", () => {
+    state.query = "";
+    input.value = "";
+    clearBtn.hidden = true;
+    renderResults();
+    input.focus();
+  });
+  playBtn.addEventListener("click", startHuntFromUi);
+  stopBtn.addEventListener("click", () => {
+    Promise.resolve()
+      .then(() => api.stopHunt())
+      .catch((err) => addLog(`Could not stop: ${errText(err)}`));
+  });
+}
+
+function buildWikiView() {
+  const view = el("div", "wiki-view");
+  const card = el("div", "wiki-fallback");
+  card.append(el("div", "wiki-kicker", "Live website"));
+  card.append(el("h1", "wiki-title", "Eleons Wiki"));
+  card.append(
+    el(
+      "p",
+      "wiki-text",
+      "In the app, this page shows eleonadventure.com live in this window. On any Eleon you can find in the wild, a Hunt button appears and brings you back here with that Eleon selected."
+    )
+  );
+  const actions = el("div", "wiki-actions");
+  const openBtn = el("button", "btn open");
+  openBtn.type = "button";
+  openBtn.innerHTML = `${icons.external}<span>Open eleonadventure.com</span>`;
+  openBtn.addEventListener("click", () => {
+    Promise.resolve()
+      .then(() => api.openExternal("https://eleonadventure.com/"))
+      .catch((err) => addLog(`Could not open the website: ${errText(err)}`));
+  });
+  actions.append(openBtn);
+  card.append(actions);
+  card.append(
+    el(
+      "p",
+      "wiki-note",
+      "This preview runs in a normal browser tab, so the site cannot be embedded here (it sends X-Frame-Options: SAMEORIGIN). The desktop app loads it in its own webview."
+    )
+  );
+  view.append(card);
+  els.content.append(view);
+  els.wikiView = view;
+}
+
+// ---------------------------------------------------------------------------
+// Rendering: type chips
+// ---------------------------------------------------------------------------
+function renderTypeChips() {
+  const box = els.chips;
+  box.replaceChildren();
+  const counts = new Map();
+  for (const entry of state.catalog.eleons) {
+    for (const t of entry.types) counts.set(t, (counts.get(t) || 0) + 1);
+  }
+
+  const makeChip = ({ label, color, icon, count, active, dim, title, onClick }) => {
+    const chip = el("button", "chip" + (active ? " active" : "") + (dim ? " no-data" : ""));
+    chip.type = "button";
+    chip.style.setProperty("--chip", color);
+    chip.style.setProperty("--chip-bg", hexToRgba(color, active ? 0.34 : 0.13));
+    chip.style.setProperty("--chip-border", hexToRgba(color, active ? 0.95 : 0.42));
+    chip.style.setProperty("--chip-glow", hexToRgba(color, 0.45));
+    chip.style.setProperty("--chip-text", active ? "#ffffff" : lighten(color, 0.42));
+    if (icon) {
+      const ic = el("span", "chip-ico");
+      ic.innerHTML = icon;
+      chip.append(ic);
+    }
+    chip.append(el("span", "chip-label", label));
+    if (count !== undefined && count !== null) chip.append(el("span", "chip-count", String(count)));
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+    if (title) chip.title = title;
+    chip.addEventListener("click", onClick);
+    box.append(chip);
+  };
+
+  makeChip({
+    label: "All",
+    color: "#94a3b8",
+    icon: icons.list,
+    count: state.catalog.eleons.length,
+    active: !state.typeFilter && !state.catchableOnly,
+    title: "Show every Eleon in your catalog",
+    onClick: () => {
+      state.typeFilter = null;
+      state.catchableOnly = false;
+      renderTypeChips();
+      renderResults();
+    },
+  });
+
+  // Every type is shown, like on the wiki, so the row doubles as a legend.
+  // Types with no entries in the catalog are dimmed.
+  for (const id of TYPE_ORDER) {
+    const count = counts.get(id) || 0;
+    const t = typeInfo(id);
+    makeChip({
+      label: t.label,
+      color: t.color,
+      icon: t.icon,
+      count,
+      dim: count === 0,
+      active: state.typeFilter === id,
+      title: count ? `Show ${t.label} Eleons` : `No ${t.label} Eleons in your data file yet`,
+      onClick: () => {
+        state.typeFilter = state.typeFilter === id ? null : id;
+        renderTypeChips();
+        renderResults();
+      },
+    });
+  }
+
+  makeChip({
+    label: "Catchable only",
+    color: "#22c55e",
+    icon: icons.check,
+    active: state.catchableOnly,
+    title: "Hide Eleons you cannot catch",
+    onClick: () => {
+      state.catchableOnly = !state.catchableOnly;
+      renderTypeChips();
+      renderResults();
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Rendering: result cards
+// ---------------------------------------------------------------------------
+function rarityPill(rarity) {
+  const r = String(rarity || "").toLowerCase();
+  const kind = /mythic/.test(r) ? "mythical" : /legend/.test(r) ? "legendary" : /starter/.test(r) ? "starter" : "neutral";
+  return el("span", `rarity-pill ${kind}`, rarity);
+}
+
+function typeBadge(id) {
+  const t = typeInfo(id);
+  const b = el("span", "type-badge");
+  b.style.setProperty("--tb", t.color);
+  b.style.setProperty("--tb-bg", hexToRgba(t.color, 0.14));
+  b.style.setProperty("--tb-border", hexToRgba(t.color, 0.42));
+  b.style.setProperty("--tb-text", lighten(t.color, 0.4));
+  const ic = el("span", "type-ico");
+  ic.innerHTML = t.icon;
+  b.append(ic, el("span", "type-label", t.label));
+  return b;
+}
+
+function initialTile(entry, size) {
+  const first = String(entry.name || "?").trim().charAt(0).toUpperCase() || "?";
+  const info = typeInfo(entry.types[0]);
+  const color = entry.types.length ? info.color : "#7c6cf0";
+  const tile = el("span", "sprite-initial", first);
+  tile.style.color = lighten(color, 0.35);
+  tile.style.fontSize = `${Math.round(size * 0.4)}px`;
+  return tile;
+}
+
+function buildSprite(entry, size) {
+  const wrap = el("div", "sprite" + (size >= 88 ? " big" : ""));
+  wrap.style.width = `${size}px`;
+  wrap.style.height = `${size}px`;
+  if (entry.sprite) {
+    const img = el("img");
+    img.src = entry.sprite;
+    img.alt = `${entry.name} sprite`;
+    img.draggable = false;
+    img.addEventListener(
+      "error",
+      () => {
+        wrap.replaceChildren(initialTile(entry, size));
+      },
+      { once: true }
+    );
+    wrap.append(img);
+  } else {
+    wrap.append(initialTile(entry, size));
+  }
+  return wrap;
+}
+
+function buildCard(entry) {
+  const key = entryKey(entry);
+  const selected = !!state.selectedKey && key === state.selectedKey;
+  const catchable = entry.catchable === true;
+
+  const card = el(
+    catchable ? "button" : "div",
+    "card" + (catchable ? "" : " not-catchable") + (selected ? " selected" : "")
+  );
+  if (catchable) {
+    card.type = "button";
+    card.setAttribute("aria-pressed", selected ? "true" : "false");
+    card.addEventListener("click", () => selectEntry(entry));
+  } else {
+    card.setAttribute("aria-disabled", "true");
+    card.title = "This Eleon cannot be caught in the wild";
+  }
+
+  card.append(buildSprite(entry, 64));
+
+  const body = el("div", "card-body");
+  const top = el("div", "card-top");
+  top.append(el("span", "card-name", entry.name));
+  if (entry.number !== null) top.append(el("span", "card-num", `#${entry.number}`));
+  if (entry.rarity) top.append(rarityPill(entry.rarity));
+  body.append(top);
+
+  if (entry.types.length) {
+    const tw = el("div", "card-types");
+    for (const t of entry.types) tw.append(typeBadge(t));
+    body.append(tw);
+  }
+
+  const status = el("div", "card-status " + (catchable ? "ok" : "no"));
+  status.append(el("span", "dot"));
+  status.append(el("span", "status-label", catchable ? "Catchable" : "Not catchable"));
+  if (!catchable) status.append(iconSpan("lock", "lock-ico"));
+  body.append(status);
+
+  if (catchable && entry.location) {
+    const loc = el("div", "card-loc", entry.location);
+    loc.title = entry.location;
+    body.append(loc);
+  }
+
+  card.append(body);
+
+  if (selected) {
+    const badge = el("span", "check-badge");
+    badge.innerHTML = icons.check;
+    card.append(badge);
+  }
+  return card;
+}
+
+function clearFilters() {
+  state.query = "";
+  state.typeFilter = null;
+  state.catchableOnly = false;
+  if (els.searchInput) els.searchInput.value = "";
+  if (els.clearSearch) els.clearSearch.hidden = true;
+  renderTypeChips();
+  renderResults();
+}
+
+function renderResults() {
+  const grid = els.results;
+  if (!grid) return;
+  grid.replaceChildren();
+
+  const q = state.query.trim().toLowerCase();
+  const type = state.typeFilter;
+  let list = state.catalog.eleons;
+  if (type) list = list.filter((e) => e.types.includes(type));
+  if (state.catchableOnly) list = list.filter((e) => e.catchable === true);
+  if (q) list = list.filter((e) => e.name.toLowerCase().includes(q));
+
+  const suggesting = !q && !type && !state.catchableOnly;
+  let shown = list;
+  if (suggesting) {
+    let picks = list.filter((e) => ["mythical", "legendary"].includes(String(e.rarity || "").toLowerCase()));
+    // A catchable Eleon sent over from the Wiki page must stay visible even when it is not
+    // a Mythic or Legendary (for example a Rare Eleon picked with the Hunt button).
+    const current = selectedEntry();
+    if (current && current.catchable === true && list.includes(current) && !picks.includes(current)) {
+      picks = [current, ...picks];
+    }
+    shown = picks.length ? picks : list.filter((e) => e.catchable === true);
+    els.resultsTitle.textContent = "Mythics & Legendaries";
+    els.resultsSub.textContent = "Suggestions — type a name or pick a type to see more.";
+    els.resultsSub.hidden = false;
+  } else {
+    els.resultsTitle.textContent = "Results";
+    els.resultsSub.textContent = "";
+    els.resultsSub.hidden = true;
+  }
+  els.resultsCount.textContent = String(shown.length);
+
+  if (!shown.length) {
+    const empty = el("div", "empty");
+    empty.append(
+      el(
+        "div",
+        "empty-title",
+        suggesting ? "No suggested Eleons in your catalog yet." : "No Eleons match your search."
+      )
+    );
+    if (!suggesting) {
+      const btn = el("button", "ghost-btn");
+      btn.type = "button";
+      btn.textContent = "Clear filters";
+      btn.addEventListener("click", clearFilters);
+      empty.append(btn);
+    }
+    grid.append(empty);
+    return;
+  }
+
+  for (const entry of shown) grid.append(buildCard(entry));
+}
+
+// ---------------------------------------------------------------------------
+// Rendering: selected panel + controls
+// ---------------------------------------------------------------------------
+function renderSelected() {
+  const box = els.selectedInfo;
+  if (!box) return;
+  box.replaceChildren();
+  const entry = selectedEntry();
+  if (!entry) {
+    box.append(el("div", "sel-empty", "No Eleon selected — pick a catchable one from the list."));
+    return;
+  }
+
+  const top = el("div", "sel-top");
+  top.append(buildSprite(entry, 92));
+
+  const meta = el("div", "sel-meta");
+  const name = el("div", "sel-name", entry.name);
+  name.title = entry.name;
+  meta.append(name);
+
+  const row = el("div", "sel-row");
+  if (entry.number !== null) row.append(el("span", "card-num", `#${entry.number}`));
+  if (entry.rarity) row.append(rarityPill(entry.rarity));
+  if (row.childElementCount) meta.append(row);
+
+  if (entry.types.length) {
+    const tw = el("div", "card-types");
+    for (const t of entry.types) tw.append(typeBadge(t));
+    meta.append(tw);
+  }
+  top.append(meta);
+  box.append(top);
+
+  if (entry.location) {
+    const loc = el("div", "sel-loc");
+    loc.append(iconSpan("pin", "pin-ico"), el("span", "sel-loc-text", entry.location));
+    box.append(loc);
+  }
+  if (entry.fromWiki) box.append(el("div", "from-wiki", "From the Wiki page"));
+}
+
+function renderControls() {
+  if (!els.playBtn) return;
+  const s = state.hunt || {};
+  const entry = selectedEntry();
+  els.playBtn.disabled = !entry || !!s.running;
+  els.stopBtn.disabled = !s.running;
+
+  els.encounterCount.textContent = String(Number.isFinite(s.encounters) ? s.encounters : 0);
+  els.statusText.textContent = s.status || (s.running ? "Hunting..." : "Ready");
+
+  let dot = "idle";
+  if (s.found) dot = "found";
+  else if (s.running) dot = "hunting";
+  else if (s.status && /couldn|never|fail|error|could not|problem|pick/i.test(s.status)) dot = "error";
+  els.statusDot.className = `status-dot ${dot}`;
+  els.statusText.className = `status-text ${dot}`;
+
+  els.foundBanner.hidden = !s.found;
+  els.errorBox.hidden = !state.error;
+  els.errorBox.textContent = state.error || "";
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+function selectEntry(entry) {
+  if (!entry || entry.catchable !== true) return;
+  state.selectedKey = entryKey(entry);
+  state.error = "";
+  renderResults();
+  renderSelected();
+  renderControls();
+  Promise.resolve()
+    .then(() => api.setHuntingReady(entry.name))
+    .catch((err) => addLog(`Could not set the target: ${errText(err)}`));
+}
+
+async function startHuntFromUi() {
+  const entry = selectedEntry();
+  if (!entry) {
+    state.error = "Pick a catchable Eleon first.";
+    renderControls();
+    return;
+  }
+  if (state.hunt.running) return;
+  state.error = "";
+  renderControls();
+  try {
+    await api.startHunt(entry.name);
+    state.hunt = {
+      ...state.hunt,
+      running: true,
+      armed: true,
+      found: false,
+      target: entry.name,
+      status: "Hunting...",
+      encounters: 0,
+    };
+    renderControls();
+  } catch (err) {
+    state.error = `Could not start: ${errText(err)}`;
+    addLog(state.error);
+    renderControls();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Backend events
+// ---------------------------------------------------------------------------
+function onHuntState(payload) {
+  if (!payload || typeof payload !== "object") return;
+  state.hunt = { ...state.hunt, ...payload };
+  renderControls();
+}
+
+function onHuntLog(payload) {
+  const line = payload && typeof payload === "object" ? payload.line : payload;
+  if (line !== undefined && line !== null) addLog(line);
+}
+
+function onHuntRequest(payload) {
+  if (!payload || typeof payload !== "object" || !payload.name) return;
+  const incoming = normalizeEntry({ ...payload, catchable: true, fromWiki: true });
+  if (!incoming.name) return;
+
+  const key = entryKey(incoming);
+  let entry = state.catalog.eleons.find((e) => entryKey(e) === key);
+  if (entry) {
+    entry.catchable = true;
+    entry.fromWiki = true;
+    if (!entry.types.length && incoming.types.length) entry.types = incoming.types;
+    if (!entry.rarity && incoming.rarity) entry.rarity = incoming.rarity;
+    if (!entry.location && incoming.location) entry.location = incoming.location;
+    if (!entry.sprite && incoming.sprite) entry.sprite = incoming.sprite;
+  } else {
+    entry = incoming;
+    state.catalog.eleons.push(entry);
+  }
+
+  // Clear the search and filters so the selected Eleon is visible.
+  state.query = "";
+  state.typeFilter = null;
+  state.catchableOnly = false;
+  if (els.searchInput) els.searchInput.value = "";
+  if (els.clearSearch) els.clearSearch.hidden = true;
+
+  renderTypeChips();
+  selectEntry(entry);
+  applyView("hunter", false);
+  addLog(`Wiki sent ${entry.name} to the Hunter.`);
+  addLog(`Ready to hunt ${entry.name}. Stand in the grass, then press F6.`);
+
+  requestAnimationFrame(() => {
+    const card = els.results ? els.results.querySelector(".card.selected") : null;
+    if (card && typeof card.scrollIntoView === "function") {
+      card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    if (els.controlPanel && typeof els.controlPanel.scrollIntoView === "function") {
+      // On narrow layouts the panel sits below the results; bring it into view there.
+      const narrow = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1079px)").matches;
+      if (narrow) {
+        els.controlPanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    }
+  });
+}
+
+async function subscribe(event, handler) {
+  try {
+    const un = await api.listen(event, handler);
+    if (typeof un === "function") unlisteners.push(un);
+  } catch (err) {
+    console.warn(`Could not listen for "${event}":`, err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+async function init() {
+  setupChrome();
+  buildViews();
+  renderView();
+  setSidebar(true, false);
+  renderSelected();
+  renderControls();
+  addLog("Ready.");
+
+  // Tell the backend the initial layout (also moves the Wiki webview into place).
+  Promise.resolve()
+    .then(() => api.setSidebar(true))
+    .catch(() => {});
+  applyView("hunter", true);
+
+  // Subscribe before reading state so no event is missed.
+  await subscribe("hunt-state", onHuntState);
+  await subscribe("hunt-log", onHuntLog);
+  await subscribe("hunt-request", onHuntRequest);
+  await subscribe("view-changed", (payload) => {
+    const v = payload && typeof payload === "object" ? payload.view : payload;
+    if (v === "wiki" || v === "hunter") applyView(v, false);
+  });
+
+  try {
+    state.catalog = normalizeCatalog(await api.getCatalog());
+  } catch (err) {
+    addLog(`Could not load the Eleon catalog: ${errText(err)}`);
+  }
+
+  try {
+    const st = await api.getState();
+    if (st && typeof st === "object") state.hunt = { ...state.hunt, ...st };
+  } catch (err) {
+    /* Older or mock backends may not provide state; ignore. */
+  }
+
+  // If the backend already has a target armed (for example after a page refresh), select it.
+  if (!state.selectedKey && state.hunt.target) {
+    const targetKey = String(state.hunt.target).trim().toLowerCase();
+    const match = state.catalog.eleons.find((e) => entryKey(e) === targetKey && e.catchable === true);
+    if (match) {
+      state.selectedKey = entryKey(match);
+      Promise.resolve()
+        .then(() => api.setHuntingReady(match.name))
+        .catch(() => {});
+    }
+  }
+
+  renderTypeChips();
+  renderResults();
+  renderSelected();
+  renderControls();
+}
+
+init().catch((err) => {
+  console.error("Eleon Hunter failed to start:", err);
+  if (els.logBox) addLog(`Startup error: ${errText(err)}`);
+});
+
+window.addEventListener("beforeunload", () => {
+  for (const un of unlisteners) {
+    try {
+      un();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+});

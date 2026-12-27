@@ -1,0 +1,55 @@
+{
+  "note": "Starter catalog for Eleon Hunter. Add your own entries and sprites. See data/README.md in the repository. The small starter set below is a short quote from eleonadventure.com with a link; the full Eleon list is not copied.",
+  "source": "https://eleonadventure.com/",
+  "eleons": [
+    {
+      "name": "Puppetear",
+      "number": 138,
+      "types": ["dark"],
+      "rarity": "Mythical",
+      "catchable": true,
+      "location": "Hollow Overgrown (secret quest, then under 0.1% in the grass)",
+      "sprite": ""
+    },
+    {
+      "name": "Swordvereign",
+      "types": ["earth", "metal"],
+      "rarity": "Legendary",
+      "catchable": true,
+      "location": "Bloombright Ruins (Legendary)",
+      "sprite": ""
+    },
+    {
+      "name": "Aquietus",
+      "types": [],
+      "rarity": "Legendary",
+      "catchable": false,
+      "location": "",
+      "sprite": ""
+    },
+    {
+      "name": "Vinuki",
+      "types": ["flora"],
+      "rarity": "Starter",
+      "catchable": false,
+      "location": "Chosen at the start",
+      "sprite": ""
+    },
+    {
+      "name": "Scoraptor",
+      "types": ["fire"],
+      "rarity": "Starter",
+      "catchable": false,
+      "location": "Chosen at the start",
+      "sprite": ""
+    },
+    {
+      "name": "Cascub",
+      "types": ["water"],
+      "rarity": "Starter",
+      "catchable": false,
+      "location": "Chosen at the start",
+      "sprite": ""
+    }
+  ]
+}

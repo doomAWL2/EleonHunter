@@ -1,0 +1,583 @@
+//! The hunt loop: look for "!", walk to it, read the battle, run from wrong
+//! Eleons, and stop with a chime when the target shows up.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::name;
+use crate::rng::Rng;
+use crate::sound;
+use crate::trail::Trail;
+use crate::vision::{self, Frame};
+use crate::win::{audio, input, ocr, screen};
+
+pub const COOLDOWN: f32 = 3.5; // seconds of moving around between battles
+pub const VOLUME: f32 = 0.7; // chime volume, 0 to 1
+pub const STUCK_LEVEL: f32 = 2.0; // raise if it keeps walking into walls
+pub const NO_ENCOUNTER_LIMIT: f32 = 300.0; // seconds without a real battle before walking back
+pub const GRASS_LEVEL: f32 = 0.2; // higher = fussier about what counts as grass
+pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
+
+/// Where each button appears on screen: left, top, right, bottom (0..1).
+const RUN_AREA: (f32, f32, f32, f32) = (0.6, 0.6, 1.0, 1.0);
+const YES_AREA: (f32, f32, f32, f32) = (0.25, 0.2, 0.8, 0.8);
+const CONT_AREA: (f32, f32, f32, f32) = (0.35, 0.5, 0.9, 0.95);
+
+/// Messages the hunt thread sends to the app.
+#[derive(Clone, Debug)]
+pub enum HuntEvent {
+    Log(String),
+    Encounters(u32),
+    Finished {
+        found: bool,
+        target: String,
+        reason: String,
+    },
+}
+
+/// Handle used to stop a running hunt.
+pub struct HuntControl {
+    stop: Arc<AtomicBool>,
+}
+
+impl HuntControl {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+enum Halt {
+    Stopped,
+    Message(String),
+}
+
+enum BattleEnd {
+    Escaped,
+    Found,
+}
+
+type Sink = Arc<dyn Fn(HuntEvent) + Send + Sync>;
+
+/// Start hunting for `target` on a background thread.
+pub fn start(target: &str, sink: impl Fn(HuntEvent) + Send + Sync + 'static) -> Result<HuntControl, String> {
+    let target = name::normalize(target);
+    if target.is_empty() {
+        return Err("Type an Eleon name first.".to_string());
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let sink: Sink = Arc::new(sink);
+    let sink_thread = sink.clone();
+    std::thread::Builder::new()
+        .name("eleon-hunt".to_string())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut hunt = Hunt::new(target.clone(), stop_thread, sink_thread.clone());
+                hunt.run()
+            }));
+            let (found, reason) = match result {
+                Ok((found, reason)) => (found, reason),
+                Err(_) => (false, "The hunter hit an unexpected error and stopped.".to_string()),
+            };
+            sink_thread(HuntEvent::Finished {
+                found,
+                target,
+                reason,
+            });
+        })
+        .map_err(|e| format!("Could not start the hunter: {e}"))?;
+    Ok(HuntControl { stop })
+}
+
+struct Hunt {
+    target: String,
+    stop: Arc<AtomicBool>,
+    sink: Sink,
+    screen: (i32, i32),
+    held: Vec<char>,
+    turning: bool,
+    trail: Trail,
+    rng: Rng,
+    encounters: u32,
+    last_normal: Instant,
+    next_wander: Instant,
+}
+
+impl Hunt {
+    fn new(target: String, stop: Arc<AtomicBool>, sink: Sink) -> Self {
+        screen::init_dpi();
+        let now = Instant::now();
+        Hunt {
+            target,
+            stop,
+            sink,
+            screen: screen::screen_size(),
+            held: Vec::new(),
+            turning: false,
+            trail: Trail::new(),
+            rng: Rng::from_time(),
+            encounters: 0,
+            last_normal: now,
+            next_wander: now,
+        }
+    }
+
+    fn log(&self, message: &str) {
+        (self.sink)(HuntEvent::Log(message.to_string()));
+    }
+
+    fn check(&self) -> Result<(), Halt> {
+        if self.stop.load(Ordering::SeqCst) {
+            Err(Halt::Stopped)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Stop moving, say why, and beep a warning.
+    fn fail(&mut self, message: &str) -> Halt {
+        self.stop_moving();
+        self.log(message);
+        let beep = sound::tone_wav(1200.0, 0.3, VOLUME);
+        for _ in 0..5 {
+            audio::play_sync(&beep);
+        }
+        Halt::Message(message.to_string())
+    }
+
+    // ---------- movement ----------
+
+    fn hold(&mut self, keys: &[char]) {
+        let mut want: Vec<char> = keys.to_vec();
+        want.sort_unstable();
+        want.dedup();
+        if want != self.held {
+            self.trail.record(Instant::now(), &self.held, 0);
+            for key in &self.held {
+                if !want.contains(key) {
+                    input::key_up(*key);
+                }
+            }
+            for key in &want {
+                if !self.held.contains(key) {
+                    input::key_down(*key);
+                }
+            }
+            self.held = want;
+        }
+    }
+
+    fn turn_camera(&mut self, on: bool, seconds: f32) {
+        if on != self.turning {
+            if on {
+                input::right_down();
+            } else {
+                input::right_up();
+            }
+            self.turning = on;
+        }
+        if on {
+            let pixels = ((TURN_SPEED * seconds) as i32).max(1);
+            self.trail.record(Instant::now(), &self.held, pixels);
+            input::move_rel(pixels, 0);
+        }
+    }
+
+    fn stop_moving(&mut self) {
+        self.hold(&[]);
+        self.turn_camera(false, 0.0);
+    }
+
+    /// Pacing on the spot: random WASD steps, biased back into the grass.
+    fn wander(&mut self, image: Option<&Frame>) {
+        let keys = match image {
+            Some(frame) => {
+                let scores = vision::grass_scores(frame);
+                vision::wander_keys(&scores, GRASS_LEVEL, &mut self.rng)
+            }
+            None => vec![*self.rng.pick(&['w', 'a', 's', 'd']).unwrap()],
+        };
+        self.hold(&keys);
+        self.next_wander = Instant::now() + Duration::from_secs_f32(self.rng.between(0.2, 0.5));
+    }
+
+    // ---------- screen reading ----------
+
+    fn area_rect(&self, area: (f32, f32, f32, f32)) -> (i32, i32, i32, i32) {
+        let (width, height) = (self.screen.0 as f32, self.screen.1 as f32);
+        (
+            (area.0 * width) as i32,
+            (area.1 * height) as i32,
+            ((area.2 - area.0) * width) as i32,
+            ((area.3 - area.1) * height) as i32,
+        )
+    }
+
+    /// OCR a screen area and look for one button word. `invert` prepares the
+    /// image for white lettering (threshold + 2x upscale).
+    fn find_word(&self, area: (f32, f32, f32, f32), wanted: &str, invert: bool) -> Option<ocr::Word> {
+        let (ax, ay, aw, ah) = self.area_rect(area);
+        let raw = screen::capture(ax, ay, aw, ah).ok()?;
+        let prepared = if invert { raw.thresholded(170).upscaled(2) } else { raw };
+        let scale = prepared.width as f32 / aw.max(1) as f32;
+        let words = ocr::words(&prepared).ok()?;
+        for word in words {
+            if ocr::word_is(&word, wanted) {
+                let to_screen = |v: i32| (v as f32 / scale) as i32;
+                return Some(ocr::Word {
+                    text: word.text,
+                    x: ax + to_screen(word.x),
+                    y: ay + to_screen(word.y),
+                    w: to_screen(word.w),
+                    h: to_screen(word.h),
+                });
+            }
+        }
+        None
+    }
+
+    fn find_run(&self) -> Option<ocr::Word> {
+        self.find_word(RUN_AREA, "run", false)
+    }
+
+    fn find_continue(&self) -> Option<ocr::Word> {
+        self.find_word(CONT_AREA, "continue", false)
+    }
+
+    fn wait_word(&mut self, area: (f32, f32, f32, f32), wanted: &str, seconds: f32) -> Result<Option<ocr::Word>, Halt> {
+        let end = Instant::now() + Duration::from_secs_f32(seconds);
+        while Instant::now() < end {
+            self.check()?;
+            if let Some(word) = self.find_word(area, wanted, false) {
+                return Ok(Some(word));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(None)
+    }
+
+    /// Click a point the way the original did: move, wiggle a little, click,
+    /// then move the mouse away so it does not hover over buttons.
+    fn press(&self, x: i32, y: i32) -> Result<(), Halt> {
+        self.check()?;
+        input::move_to(x, y);
+        std::thread::sleep(Duration::from_millis(100));
+        input::move_rel(2, 2); // Roblox often ignores a click without movement
+        std::thread::sleep(Duration::from_millis(100));
+        input::left_down();
+        std::thread::sleep(Duration::from_millis(80));
+        input::left_up();
+        std::thread::sleep(Duration::from_millis(100));
+        input::move_to(x, (y - 300).max(50));
+        Ok(())
+    }
+
+    /// Read the Eleon's name from the "Run away from ...?" box above Yes.
+    fn read_name(&self, yes: &ocr::Word) -> String {
+        let scale = self.screen.1 as f32 / 1080.0;
+        let left = (yes.x as f32 - 500.0 * scale) as i32;
+        let top = (yes.y as f32 - 230.0 * scale) as i32;
+        let width = (720.0 * scale) as i32;
+        let height = (125.0 * scale) as i32;
+        let Ok(raw) = screen::capture(left, top, width, height) else {
+            return String::new();
+        };
+        let prepared = raw.thresholded(170).upscaled(2);
+        match ocr::words(&prepared) {
+            Ok(words) => name::name_from_prompt(&ocr::join_text(&words)),
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Look for "No" next to "Yes"; fall back to the known offset.
+    fn find_no(&self, yes: &ocr::Word) -> Option<ocr::Word> {
+        let scale = self.screen.1 as f32 / 1080.0;
+        let (w, h) = (self.screen.0 as f32, self.screen.1 as f32);
+        let area = (
+            ((yes.x as f32 - 480.0 * scale) / w).clamp(0.0, 1.0),
+            ((yes.y as f32 - 55.0 * scale) / h).clamp(0.0, 1.0),
+            ((yes.x as f32 + 320.0 * scale) / w).clamp(0.0, 1.0),
+            ((yes.y as f32 + 55.0 * scale) / h).clamp(0.0, 1.0),
+        );
+        self.find_word(area, "no", false)
+    }
+
+    /// Does the wild Eleon's name panel, top right, say "Enraged"?
+    fn panel_says_enraged(&self) -> bool {
+        let (w, h) = (self.screen.0 as f32, self.screen.1 as f32);
+        let left = (0.68 * w) as i32;
+        let top = (0.03 * h) as i32;
+        let width = (w - 0.68 * w) as i32;
+        let height = (0.14 * h) as i32;
+        let Ok(raw) = screen::capture(left, top, width, height) else {
+            return false;
+        };
+        let prepared = raw.thresholded(170).upscaled(2);
+        match ocr::words(&prepared) {
+            Ok(words) => name::says_enraged(&ocr::join_text(&words)),
+            Err(_) => false,
+        }
+    }
+
+    // ---------- hunting steps ----------
+
+    /// Walk around until a battle starts, then return the Run button.
+    fn seek(&mut self) -> Result<ocr::Word, Halt> {
+        let mut last = Instant::now();
+        let mut seen = Instant::now() - Duration::from_secs(10);
+        let mut keys: Vec<char> = Vec::new();
+        let mut checked = Instant::now() - Duration::from_secs(1);
+        let mut before: Option<Vec<i32>> = None;
+        let mut since = Instant::now();
+        loop {
+            self.check()?;
+            let now = Instant::now();
+            let passed = now.duration_since(last).as_secs_f32().min(0.1);
+            last = now;
+            if now.duration_since(checked).as_secs_f32() > 0.4 {
+                checked = now;
+                if let Some(run) = self.find_run() {
+                    self.stop_moving();
+                    return Ok(run);
+                }
+            }
+            if now.duration_since(self.last_normal).as_secs_f32() > NO_ENCOUNTER_LIMIT {
+                self.log("No encounters for 5 minutes. Walking back to the last spot.");
+                if let Some(run) = self.go_back()? {
+                    return Ok(run);
+                }
+                self.last_normal = Instant::now();
+                last = Instant::now();
+                continue;
+            }
+            let image = screen::full_screen().map_err(|e| self.fail(&e))?;
+            match vision::find_marker(&image) {
+                Some((marker_x, marker_y)) => {
+                    self.turn_camera(false, 0.0);
+                    keys = vision::towards(marker_x, marker_y);
+                    seen = now;
+                    self.hold(&keys);
+                    if before.is_none() {
+                        before = Some(vision::thumbnail(&image));
+                        since = now;
+                    } else if now.duration_since(since).as_secs_f32() > 1.0 {
+                        let after = vision::thumbnail(&image);
+                        let still = before
+                            .as_ref()
+                            .map(|b| vision::mean_abs_diff(b, &after) < STUCK_LEVEL)
+                            .unwrap_or(false);
+                        if still {
+                            self.log("Looks stuck, backing off.");
+                            let back = vision::towards(1.0 - marker_x, 1.0 - marker_y);
+                            self.hold(&back);
+                            std::thread::sleep(Duration::from_millis(600));
+                            self.hold(&[]);
+                        }
+                        before = None;
+                    }
+                }
+                None => {
+                    if now.duration_since(seen).as_secs_f32() < 0.5 {
+                        // Keep going if the "!" is hidden for a moment.
+                        self.hold(&keys);
+                    } else {
+                        before = None;
+                        if now >= self.next_wander {
+                            self.wander(Some(&image));
+                        }
+                        self.turn_camera(true, passed);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Undo the movements made since the last real encounter.
+    /// Returns a Run button when a battle starts on the way back.
+    fn go_back(&mut self) -> Result<Option<ocr::Word>, Halt> {
+        self.stop_moving();
+        let plan = self.trail.undo_plan();
+        let mut checked = Instant::now() - Duration::from_secs(1);
+        for step in plan {
+            self.check()?;
+            if step.turn != 0 {
+                input::right_down();
+                self.turning = true;
+                input::move_rel(step.turn, 0);
+            }
+            self.hold(&step.keys);
+            let until = Instant::now() + Duration::from_secs_f32(step.seconds.max(0.0));
+            while Instant::now() < until {
+                self.check()?;
+                if checked.elapsed().as_secs_f32() > 0.4 {
+                    checked = Instant::now();
+                    if let Some(run) = self.find_run() {
+                        self.stop_moving();
+                        return Ok(Some(run));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        self.stop_moving();
+        self.trail.clear(Instant::now());
+        Ok(None)
+    }
+
+    /// Random WASD pacing for the encounter cooldown.
+    fn cooldown(&mut self) -> Result<(), Halt> {
+        let end = Instant::now() + Duration::from_secs_f32(COOLDOWN);
+        while Instant::now() < end {
+            self.check()?;
+            let now = Instant::now();
+            if now >= self.next_wander {
+                let frame = screen::full_screen().ok();
+                self.wander(frame.as_ref());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.stop_moving();
+        Ok(())
+    }
+
+    fn click_continue(&mut self, mut cont: ocr::Word) -> Result<bool, Halt> {
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(600));
+            self.press(cont.x, cont.y)?;
+            std::thread::sleep(Duration::from_millis(1200));
+            match self.find_continue() {
+                None => {
+                    std::thread::sleep(Duration::from_millis(800));
+                    match self.find_continue() {
+                        None => return Ok(true),
+                        Some(next) => cont = next,
+                    }
+                }
+                Some(next) => cont = next,
+            }
+            self.log("Continue is still there, clicking again.");
+        }
+        Ok(false)
+    }
+
+    /// Deal with one battle: read the name, run from wrong Eleons, stop on the
+    /// target.
+    fn battle(&mut self, run: Option<ocr::Word>) -> Result<BattleEnd, Halt> {
+        let mut run = run;
+        let mut enraged = self.panel_says_enraged();
+        for attempt in 0..6 {
+            let mut yes = None;
+            for _ in 0..5 {
+                self.check()?;
+                if let Some(button) = run.take() {
+                    self.press(button.x, button.y)?;
+                }
+                yes = self.wait_word(YES_AREA, "yes", 2.5)?;
+                if yes.is_some() {
+                    break;
+                }
+                run = self.find_run();
+            }
+            let Some(yes) = yes else {
+                return Err(self.fail("The Yes button never appeared. Stopping."));
+            };
+
+            std::thread::sleep(Duration::from_millis(300));
+            let mut name = self.read_name(&yes);
+            if name::says_enraged(&name) {
+                enraged = true;
+            }
+            name = name.replace("enraged", "");
+            if attempt == 0 && !name.is_empty() && !enraged {
+                // This is a normal encounter: remember this spot to come back to.
+                self.last_normal = Instant::now();
+                self.trail.clear(Instant::now());
+            }
+            let score = name::similarity(&name, &self.target);
+            self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
+            if name.is_empty() {
+                return Err(self.fail("Couldn't read the name. Stopping with the box open."));
+            }
+            if name::is_match(&name, &self.target) {
+                // Press No: keep the box open for the player.
+                let scale = self.screen.1 as f32 / 1080.0;
+                let (nx, ny) = match self.find_no(&yes) {
+                    Some(no) => (no.x, no.y),
+                    None => (yes.x - (393.0 * scale) as i32, yes.y),
+                };
+                self.press(nx, ny)?;
+                self.stop_moving();
+                audio::play_async(sound::chime_wav(VOLUME));
+                self.log(&format!("FOUND {}! Catch it yourself.", self.target.to_uppercase()));
+                return Ok(BattleEnd::Found);
+            }
+
+            // Wrong Eleon: run away and get back to the grass.
+            self.press(yes.x, yes.y)?;
+            std::thread::sleep(Duration::from_secs(2));
+            let end = Instant::now() + Duration::from_secs(25);
+            let mut cont: Option<ocr::Word> = None;
+            while Instant::now() < end {
+                self.check()?;
+                if let Some(found) = self.find_continue() {
+                    cont = Some(found);
+                    break;
+                }
+                if let Some(button) = self.find_run() {
+                    // Escaping failed and it is our turn again.
+                    run = Some(button);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if let Some(cont) = cont {
+                if self.click_continue(cont)? {
+                    return Ok(BattleEnd::Escaped);
+                }
+                return Err(self.fail("Continue wouldn't click. Stopping."));
+            }
+        }
+        Err(self.fail("Couldn't get out of the battle. Stopping."))
+    }
+
+    fn finish_halt(&mut self, halt: Halt) -> (bool, String) {
+        self.stop_moving();
+        match halt {
+            Halt::Stopped => (false, "Stopped.".to_string()),
+            Halt::Message(message) => (false, message),
+        }
+    }
+
+    /// Hunt until the target is found, the user stops it, or something fails.
+    fn run(&mut self) -> (bool, String) {
+        self.last_normal = Instant::now();
+        self.trail.clear(Instant::now());
+        self.log(&format!(
+            "Hunting {}. Stand in the grass and keep the game in front.",
+            self.target
+        ));
+        loop {
+            let run_button = match self.seek() {
+                Ok(button) => button,
+                Err(halt) => return self.finish_halt(halt),
+            };
+            self.encounters += 1;
+            (self.sink)(HuntEvent::Encounters(self.encounters));
+            self.log(&format!("Battle found. Encounter #{}", self.encounters));
+            match self.battle(Some(run_button)) {
+                Ok(BattleEnd::Escaped) => {
+                    self.log("Left the battle. Walking off the cooldown.");
+                    if let Err(halt) = self.cooldown() {
+                        return self.finish_halt(halt);
+                    }
+                }
+                Ok(BattleEnd::Found) => {
+                    return (true, format!("Found {}! Macro stopped.", self.target));
+                }
+                Err(halt) => return self.finish_halt(halt),
+            }
+        }
+    }
+}

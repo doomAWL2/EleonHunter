@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-request-hunt"
+description = "Enables the request_hunt command without any pre-configured scope."
+commands.allow = ["request_hunt"]
+
+[[permission]]
+identifier = "deny-request-hunt"
+description = "Denies the request_hunt command without any pre-configured scope."
+commands.deny = ["request_hunt"]

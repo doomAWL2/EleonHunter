@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-hunting-ready"
+description = "Enables the set_hunting_ready command without any pre-configured scope."
+commands.allow = ["set_hunting_ready"]
+
+[[permission]]
+identifier = "deny-set-hunting-ready"
+description = "Denies the set_hunting_ready command without any pre-configured scope."
+commands.deny = ["set_hunting_ready"]

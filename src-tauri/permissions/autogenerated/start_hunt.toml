@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-hunt"
+description = "Enables the start_hunt command without any pre-configured scope."
+commands.allow = ["start_hunt"]
+
+[[permission]]
+identifier = "deny-start-hunt"
+description = "Denies the start_hunt command without any pre-configured scope."
+commands.deny = ["start_hunt"]

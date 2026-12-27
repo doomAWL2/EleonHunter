@@ -1,2 +1,180 @@
-# EleonHunter
-A wiki for Eleons built as it's own program. With extra features.
+# Eleon Hunter
+
+A desktop program for **Eleons** on Roblox that puts the Eleons wiki and a
+catch macro in one window.
+
+- **Wiki** — loads <https://eleonadventure.com/> live in the app window. On any
+  Eleon page that shows where it can be found in the wild, a
+  **Hunt with Eleon Hunter** button appears. Press it and the Hunter page opens
+  with that Eleon already selected.
+- **Hunter** — search for an Eleon, filter by type, see at a glance what is
+  catchable, and let the macro do the walking. If the search bar is empty it
+  suggests Mythics and Legendaries from your data file.
+- **One window** — sidebar with Wiki and Hunter, a close button for the
+  sidebar, fullscreen (F11 or the top bar button), resizable, no File/View/Help
+  menu bar.
+- **F6 / F7** — start and stop from inside the game once an Eleon is selected
+  on the Hunter page.
+- **Chime** — when the target Eleon shows up, the hunter plays a chime and
+  stops by itself.
+
+Built with Tauri 2: Rust for the window, the macro and the platform work, and
+plain HTML/CSS/JS for the local UI.
+
+![Eleon Hunter — Hunter page](docs/screenshot-hunter.png)
+
+The screenshot shows the Hunter page in the browser preview (mock data and
+letter tiles for sprites; no sprite images are bundled).
+
+## What the macro does
+
+1. You select an Eleon, stand in a grass patch in Eleons, and press **Play**
+   (or **F6**).
+2. It watches the screen for the orange **"!"** marker above wild Eleons. When
+   it sees one, it walks toward it (turning the camera when nothing is in
+   sight) and paces on the spot in the grass when there is nothing to walk to.
+3. When a battle starts it clicks **Run**, then **Yes**.
+4. It reads the Eleon's name from the *"Run away from ...?"* box.
+   - **Not your target:** it clicks **Yes**, clicks **Continue**, waits for the
+     cooldown (about 3.5 seconds) while doing random WASD movements so the game
+     does not mark you as away, and starts again.
+   - **Your target:** it clicks **No** (so the box stays open for you), plays
+     the chime, and stops the macro.
+5. If there was no normal (non-enraged) battle for 5 minutes, it walks back
+   along the path it came from to the place of the last real encounter and
+   tries again.
+
+The first battle is ignored for the walk-back timer only when it is a normal
+encounter; enraged encounters do not reset it. **F7** or **Stop** stops at any
+time. The macro releases every key and mouse button when it stops.
+
+Only catchable Eleons can be selected, so you cannot start the hunter for an
+Eleon that does not appear in the wild.
+
+## Quick start (Windows 10 / 11)
+
+1. Download `Eleon Hunter_0.1.0_x64-setup.exe` from the
+   [v0.1.0 release](https://github.com/doomAWL2/EleonHunter/releases/tag/v0.1.0)
+   (or build it yourself, see below).
+2. Start **Eleon Hunter**, open **Hunter**, pick a catchable Eleon.
+3. Start Eleons on Roblox, stand in a grass patch, keep the game in front.
+4. Press **F6** (or click **Play** in the app). Press **F7** (or **Stop**) to
+   stop.
+
+Notes for the game window:
+
+- Use a 16:9 window at 1920x1080 or similar. The button positions are found by
+  text, so most sizes work, but a standard window is safest.
+- Run Roblox as a normal user. Do not run it as administrator, otherwise
+  Windows blocks the macro's mouse and keyboard input.
+- The button words (*Run*, *Yes*, *Continue*, *No*) and the Eleon name are read
+  with the OCR that ships with Windows. The English OCR language pack is
+  normally installed with Windows; if the status line says OCR is not ready,
+  add it in Windows Settings → Time & language → Language & region → English →
+  Language options → Optical character recognition.
+
+## Data file and the wiki's terms
+
+The Hunter's search list is **your** `eleons.json` in the app data folder
+(`%APPDATA%\com.eleonhunter.app\eleons.json`). The sidebar has an **Open data
+folder** button. The format and an example are in
+[data/README.md](data/README.md).
+
+The app does **not** copy or scrape data from eleonadventure.com. That site's
+[terms](https://eleonadventure.com/terms.txt) do not allow copying its tables
+or data collection into another app; it recommends collecting data from the
+game, or asking for permission. So:
+
+- The **Wiki** tab is the live site, shown in the app window. Adding a button
+  to the page in your own app is a client-side addition; nothing is copied.
+- The starter `eleons.json` has only six entries quoted from the site's public
+  pages with a link, enough to try the program.
+- Add your own entries and sprites (images you are allowed to use; Eleons
+  artwork belongs to Eleon Co.).
+- The Wiki's Hunt button works for **any** catchable Eleon the page shows, even
+  if it is not in your `eleons.json`.
+
+## Why this is not malware
+
+Game macros can look suspicious to scanners, so this project is built to be
+boring on purpose:
+
+- **Readable source.** Rust and plain JavaScript. No obfuscated code, no packed
+  executable, no embedded binary blobs or base64 screenshots.
+- **No network code of its own.** It does not download anything, does not
+  auto-update, has no analytics and no telemetry. The only network activity is
+  the wiki webview loading eleonadventure.com (and its fonts/ads, like a
+  normal browser) while you are on the Wiki tab.
+- **No files touched outside the app's own data folder.** It reads and writes
+  only `eleons.json` there.
+- **Normal input only.** It sends ordinary keyboard and mouse input
+  (`SendInput`) and reads the screen pixels with GDI and Windows OCR.
+- **Narrow permissions.** The remote wiki page may call exactly one command,
+  `request_hunt`, which only selects an Eleon name in the local UI. Every other
+  command is available to the local UI only (see
+  `src-tauri/capabilities/`).
+- **Easy to audit.** The hunt loop is one file:
+  [crates/eleon-core/src/engine.rs](crates/eleon-core/src/engine.rs).
+
+It is still a macro for an online game. Use it at your own risk and follow the
+game's rules.
+
+## Build from source
+
+Requirements: Node.js 20+, Rust (stable) with the MSVC toolchain on Windows,
+and Microsoft Edge WebView2 (already on Windows 10/11).
+
+```bash
+npm install
+npm run tauri dev      # run the app with hot reload
+npm run tauri build    # make the installers (NSIS / MSI) in src-tauri/target/release/bundle
+```
+
+The Tauri CLI is installed by `npm install`. The UI can also be opened alone
+in a browser with `npm run dev` (port 3000); it then uses a small built-in mock
+instead of the Rust side, so you can look at the layout without building the
+app.
+
+### Project layout
+
+| Path | What it is |
+|------|------------|
+| `src/`, `index.html` | Local UI: top bar, sidebar, Hunter page, type icons (SVG), mock bridge for the browser preview. |
+| `src-tauri/src/lib.rs` | Window, the two webviews (local UI + live wiki), layout, F6/F7 hotkeys, commands, catalog loading. |
+| `src-tauri/src/wiki.js` | Script injected into the live wiki page: reads the current Eleon and adds the Hunt button only when the page shows a wild location. |
+| `crates/eleon-core/src/` | Macro core: `engine.rs` (hunt loop), `vision.rs` (pixel checks), `name.rs` (name matching), `trail.rs` (walk-back), `sound.rs` (chime), `win/` (screen capture, input, OCR, audio). |
+| `src-tauri/data/eleons.json` | Starter catalog copied to the app data folder on first start. |
+| `scripts/make_icons.py` | Generates the app icons (no image libraries needed). |
+
+### Tests
+
+```bash
+cargo test --manifest-path crates/eleon-core/Cargo.toml
+```
+
+The pure parts (name matching, walk-back trail, "!" marker detection, grass
+detection, chime synthesis) have unit tests and run on any platform. The
+Windows-only parts (screen capture, input, OCR, audio) are type-checked with
+`cargo check --target x86_64-pc-windows-msvc`.
+
+## How the macro finds things
+
+| Thing | How |
+|-------|-----|
+| "!" marker | Orange colour blobs in the game view; a tall bar with a small dot under it. |
+| Grass | Green pixels with edge texture, checked in 8 directions around the character. |
+| Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
+| Eleon name | Windows OCR over the *"Run away from ...?"* box, compared with the target using a fuzzy match (60% or a substring match counts). |
+| Enraged | Windows OCR over the name panel in the top right. |
+| Stuck | Small screenshots are compared once per second; no change means it backs off. |
+
+The auto-walk never claims to be perfect. If something on screen cannot be
+read, the macro stops and tells you why instead of clicking blindly.
+
+## License
+
+[GNU Affero General Public License v3.0 or later](LICENSE).
+
+Eleon Hunter is a fan-made tool. It is not affiliated with or endorsed by
+Eleon Co. or Eleons Wiki. Eleons, its names and artwork belong to Eleon Co.
+Eleons Wiki content belongs to eleonadventure.com.

@@ -1,0 +1,22 @@
+fn main() {
+    // Register the app's own commands so capabilities can grant them
+    // explicitly (the Wiki webview only gets `allow-request-hunt`).
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&[
+                "get_catalog",
+                "get_state",
+                "start_hunt",
+                "stop_hunt",
+                "set_hunting_ready",
+                "set_view",
+                "set_sidebar",
+                "toggle_fullscreen",
+                "open_external",
+                "open_data_folder",
+                "request_hunt",
+            ]),
+        ),
+    )
+    .expect("failed to run tauri-build");
+}

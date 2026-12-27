@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Eleon Hunter: wiki browser and catch macro for Eleons on Roblox." />
+    <title>Eleon Hunter</title>
+  </head>
+  <body data-view="hunter">
+    <header class="topbar" id="topbar">
+      <button
+        id="sidebarToggle"
+        class="icon-btn"
+        type="button"
+        data-icon="sidebar"
+        aria-label="Toggle sidebar"
+        aria-controls="sidebar"
+        title="Toggle sidebar"
+      ></button>
+      <div class="brand">
+        <span class="brand-logo" id="brandLogo" aria-hidden="true"></span>
+        <span class="brand-name">Eleon Hunter</span>
+        <span class="brand-ver">v0.1.0</span>
+      </div>
+      <div class="topbar-right">
+        <span class="hint-chip"><kbd>F6</kbd>&nbsp;Start</span>
+        <span class="hint-chip"><kbd>F7</kbd>&nbsp;Stop</span>
+        <button
+          id="fullscreenBtn"
+          class="icon-btn"
+          type="button"
+          data-icon="expand"
+          aria-label="Toggle fullscreen"
+          title="Toggle fullscreen (F11)"
+        ></button>
+      </div>
+    </header>
+
+    <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+      <div class="sidebar-head">
+        <span>Navigation</span>
+        <button
+          id="sidebarClose"
+          class="icon-btn small"
+          type="button"
+          data-icon="chevronsLeft"
+          aria-label="Close sidebar"
+          title="Close sidebar"
+        ></button>
+      </div>
+      <nav class="nav" aria-label="Pages">
+        <button class="nav-item" type="button" data-view="wiki">
+          <span class="nav-icon" data-icon="book"></span>
+          <span class="nav-label">Wiki</span>
+        </button>
+        <button class="nav-item" type="button" data-view="hunter">
+          <span class="nav-icon" data-icon="crosshair"></span>
+          <span class="nav-label">Hunter</span>
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-label">Hunting data</div>
+        <p class="side-note">
+          Wiki loads eleonadventure.com live. The Eleon list comes from your local data file.
+        </p>
+        <button id="openDataBtn" class="ghost-btn" type="button">
+          <span class="btn-icon" data-icon="folder"></span>
+          <span>Open data folder</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="content" id="content"></main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

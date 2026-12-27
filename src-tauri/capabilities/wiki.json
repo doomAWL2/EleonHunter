@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "wiki",
+  "description": "The live eleonadventure.com page. It may only ask the hunter to select an Eleon.",
+  "windows": ["main"],
+  "webviews": ["wiki"],
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://eleonadventure.com/*",
+      "https://*.eleonadventure.com/*"
+    ]
+  },
+  "permissions": ["allow-request-hunt"]
+}

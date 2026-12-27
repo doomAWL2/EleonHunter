@@ -1,0 +1,63 @@
+// Bridge between the local UI and the Rust/Tauri backend.
+// In a plain browser (Vite preview) a small in-memory mock is used instead.
+import { createMock } from "./mock.js";
+
+const hasTauri = typeof window !== "undefined" && !!(window.__TAURI__ || window.__TAURI_INTERNALS__);
+
+function invokeReal(cmd, args) {
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.core && typeof tauri.core.invoke === "function") {
+    return tauri.core.invoke(cmd, args);
+  }
+  return window.__TAURI_INTERNALS__.invoke(cmd, args);
+}
+
+function listenReal(event, handler) {
+  const safeCall = (payload) => {
+    try {
+      handler(payload);
+    } catch (err) {
+      console.error(`Event handler for "${event}" failed:`, err);
+    }
+  };
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.event && typeof tauri.event.listen === "function") {
+    return tauri.event
+      .listen(event, (e) => safeCall(e ? e.payload : undefined))
+      .then((unlisten) => () => {
+        try {
+          if (typeof unlisten === "function") unlisten();
+        } catch (err) {
+          /* ignore */
+        }
+      });
+  }
+  const internals = window.__TAURI_INTERNALS__;
+  if (internals && typeof internals.invoke === "function" && typeof internals.transformCallback === "function") {
+    const callbackId = internals.transformCallback((e) => safeCall(e ? e.payload : undefined));
+    const target = { kind: "Any" };
+    return internals
+      .invoke("plugin:event|listen", { event, target, handler: callbackId })
+      .then((eventId) => () => {
+        internals.invoke("plugin:event|unlisten", { event, eventId, target }).catch(() => {});
+      });
+  }
+  return Promise.reject(new Error("Tauri events are not available."));
+}
+
+const real = {
+  isTauri: true,
+  getCatalog: () => invokeReal("get_catalog"),
+  getState: () => invokeReal("get_state"),
+  startHunt: (name) => invokeReal("start_hunt", { name }),
+  stopHunt: () => invokeReal("stop_hunt"),
+  setHuntingReady: (name) => invokeReal("set_hunting_ready", { name: name == null ? null : name }),
+  setView: (view) => invokeReal("set_view", { view }),
+  setSidebar: (open) => invokeReal("set_sidebar", { open: !!open }),
+  toggleFullscreen: () => invokeReal("toggle_fullscreen"),
+  openExternal: (url) => invokeReal("open_external", { url }),
+  openDataFolder: () => invokeReal("open_data_folder"),
+  listen: listenReal,
+};
+
+export const api = hasTauri ? real : createMock();

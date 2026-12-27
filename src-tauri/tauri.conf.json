@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Eleon Hunter",
+  "version": "0.1.0",
+  "identifier": "com.eleonhunter.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null,
+      "capabilities": ["app", "wiki"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": ["data/eleons.json"],
+    "publisher": "doomAWL2",
+    "category": "Utility",
+    "shortDescription": "Eleons wiki browser and catch macro for Roblox.",
+    "longDescription": "Eleon Hunter shows the Eleons wiki (eleonadventure.com) live next to a hunter that walks to wild Eleons, runs from the wrong ones and stops with a chime when your target appears. It sends normal keyboard and mouse input, reads the screen with Windows OCR and has no network features of its own.",
+    "copyright": "Eleon Hunter is free software under the GNU AGPL v3.0 or later. Eleons belongs to Eleon Co. Eleons Wiki content belongs to eleonadventure.com."
+  }
+}
