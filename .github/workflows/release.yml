@@ -75,6 +75,15 @@ jobs:
             EleonHunter-Portable-x64.zip
           if-no-files-found: error
 
+      # When the run starts from a branch (v0.1.0), make sure the tag points at
+      # this exact commit instead of wherever the tag happened to be before.
+      - name: Point the tag at this commit
+        if: startsWith(github.ref, 'refs/heads/v')
+        run: |
+          set -e
+          git tag -f "${{ github.ref_name }}" "$GITHUB_SHA"
+          git push -f origin "refs/tags/${{ github.ref_name }}"
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/v')
         uses: softprops/action-gh-release@v2
