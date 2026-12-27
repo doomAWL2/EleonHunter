@@ -131,6 +131,7 @@ struct RawEntry {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HuntState {
     view: View,
     running: bool,

@@ -41,7 +41,7 @@ function targetList() {
 
 function render() {
   if (!els.bar) return;
-  const startedAt = Number(hunt.startedAt);
+  const startedAt = Number(hunt.startedAt ?? hunt.started_at);
   const elapsed = Number.isFinite(startedAt) && startedAt > 0 ? Math.max(0, (Date.now() - startedAt) / 1000) : 0;
   const encounters = Number.isFinite(Number(hunt.encounters)) ? Number(hunt.encounters) : 0;
   const minutes = elapsed / 60;
