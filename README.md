@@ -66,14 +66,19 @@ sprites from eleonadventure.com.
    name from the top-right battle panel instead.
    - **Not your target:** it clicks **Yes**, clicks **Continue**, waits for the
      cooldown (about 3.5 seconds) while doing random WASD movements so the game
-     does not mark you as away, and starts again.
+     does not mark you as away, and starts again. The hunter knows the name of
+     every catchable Eleon in your data file, so another Eleon that looks a bit
+     like a target (for example **Merringe** and **Serrukey**) counts as “not
+     your target” and is run from.
    - **Your target** (any of the picked Eleons, and any Eleon with a rarity
      chosen under **Also stop for these rarities**): it clicks **No** (so the
      box stays open for you), plays the chime, and stops the macro.
-   - **Not sure** (the name could not be read, or it is close to a target but
-     not close enough, or it has 1–2 letters): with **Pause when not sure what
-     it found** on (default), the macro clicks nothing, plays a two-tone
-     warning and stops with the box open so you can look at it.
+   - **Not sure** (the name could not be read, has 1–2 letters, or is only a
+     few letters off a target and does not match any other Eleon in your data
+     file, or is at least 45% like a target while matching no other Eleon):
+     with **Pause when not sure what it found** on (default), the macro clicks
+     nothing, plays a two-tone warning and stops with the box open so you can
+     look at it.
 5. **Anti-AFK:** when you give no keyboard or mouse input for a while (5
    minutes by default), it taps Space (Jump) once so Roblox does not kick you
    from the server. Any input from you resets the wait; it can be turned off.
@@ -260,7 +265,7 @@ Windows-only parts (screen capture, input, OCR, audio) are type-checked with
 | "!" marker | Orange colour blobs in the game view; a tall bar with a small dot under it. |
 | Grass | Green pixels with edge texture, checked in 8 directions around the character. |
 | Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
-| Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback), compared with the target using a fuzzy match (60% or a substring match counts). |
+| Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |
 | Stuck | Small screenshots are compared once per second; no change means it backs off. |
 

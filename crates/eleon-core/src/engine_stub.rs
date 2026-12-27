@@ -32,6 +32,8 @@ pub struct HuntOptions {
     pub anti_afk: bool,
     /// Seconds without user input before the anti-AFK Jump press.
     pub anti_afk_seconds: f32,
+    /// Names of all Eleons that can be caught in the wild.
+    pub known_names: Vec<String>,
 }
 
 impl Default for HuntOptions {
@@ -45,6 +47,7 @@ impl Default for HuntOptions {
             pause_unclear: true,
             anti_afk: true,
             anti_afk_seconds: 300.0,
+            known_names: Vec::new(),
         }
     }
 }

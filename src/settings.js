@@ -438,7 +438,7 @@ export function createSettingsPage({ container, onChange }) {
       toggleRow(
         "pauseUnclear",
         "Pause when not sure what it found",
-        "If the name in the battle box reads unclear or looks close to a target, the macro stops with a warning sound and leaves the box open. It does not click Run away or Yes."
+        "If the name in the battle box cannot be read, or is only a few letters off a target and not another Eleon, the macro stops with a warning sound and leaves the box open. It does not click Run away or Yes. Other Eleons from your list are run from as normal."
       ),
       toggleRow(
         "antiAfk",
@@ -477,8 +477,10 @@ export function createSettingsPage({ container, onChange }) {
   async function load() {
     try {
       current = normalize(await api.getSettings());
+      saveError = "";
     } catch (err) {
       current = normalize(DEFAULT_SETTINGS);
+      saveError = `Could not load settings: ${err && err.message ? err.message : String(err)}`;
     }
     render();
     if (typeof onChange === "function") onChange(current);

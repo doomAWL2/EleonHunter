@@ -18,9 +18,6 @@ pub const STUCK_LEVEL: f32 = 2.0; // raise if it keeps walking into walls
 pub const NO_ENCOUNTER_LIMIT: f32 = 300.0; // seconds without a real battle before walking back
 pub const GRASS_LEVEL: f32 = 0.2; // higher = fussier about what counts as grass
 pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
-/// A name that looks this much like a target, but not enough to count as a
-/// match, pauses the hunt so a wrong click cannot lose the Eleon.
-pub const UNCLEAR_LEVEL: f32 = 0.45;
 
 /// Where each button appears on screen: left, top, right, bottom (0..1).
 const RUN_AREA: (f32, f32, f32, f32) = (0.6, 0.6, 1.0, 1.0);
@@ -60,6 +57,9 @@ pub struct HuntOptions {
     pub anti_afk: bool,
     /// Seconds without user input before the anti-AFK Jump press.
     pub anti_afk_seconds: f32,
+    /// Names of all Eleons that can be caught in the wild. Used to tell an
+    /// unclear read from a different Eleon that looks a bit like a target.
+    pub known_names: Vec<String>,
 }
 
 impl Default for HuntOptions {
@@ -73,6 +73,7 @@ impl Default for HuntOptions {
             pause_unclear: true,
             anti_afk: true,
             anti_afk_seconds: 300.0,
+            known_names: Vec::new(),
         }
     }
 }
@@ -85,6 +86,15 @@ pub struct HuntControl {
 impl HuntControl {
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// "merringe" -> "Merringe" for log lines.
+fn title_case(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
     }
 }
 
@@ -247,20 +257,6 @@ impl Hunt {
             audio::play_sync(&sound::tone_wav(freq, 0.12, VOLUME));
         }
         Halt::Unclear(message.to_string())
-    }
-
-    /// The target that best matches the name read from the box, if any.
-    fn match_target(&self, read: &str) -> Option<String> {
-        let mut best: Option<(String, f64)> = None;
-        for target in &self.targets {
-            if name::is_match(read, target) {
-                let score = name::similarity(read, target);
-                if best.as_ref().map(|(_, b)| score > *b).unwrap_or(true) {
-                    best = Some((target.clone(), score));
-                }
-            }
-        }
-        best.map(|(target, _)| target)
     }
 
     /// The closest target to the name read from the box, and its score.
@@ -713,7 +709,7 @@ impl Hunt {
                 self.last_normal = Instant::now();
                 self.trail.clear(Instant::now());
             }
-            let (closest, score) = self.closest_target(&name);
+            let (_, score) = self.closest_target(&name);
             self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
             if name.is_empty() {
                 let message = "Couldn't read the name. Paused with the box open — check the screen.";
@@ -723,30 +719,47 @@ impl Hunt {
                     self.fail(message)
                 });
             }
-            if let Some(target) = self.match_target(&name) {
-                // Press No: keep the box open for the player.
-                let scale = self.screen.1 as f32 / 1080.0;
-                let (nx, ny) = match self.find_no(&yes) {
-                    Some(no) => (no.x, no.y),
-                    None => (yes.x - (393.0 * scale) as i32, yes.y),
-                };
-                self.press(nx, ny)?;
-                self.stop_moving();
-                if self.options.chime {
-                    audio::play_async(sound::chime_wav(self.options.chime_volume));
+            let reading = name::classify(&name, &self.targets, &self.options.known_names);
+            match reading {
+                name::Reading::Target(target) => {
+                    // Press No: keep the box open for the player.
+                    let scale = self.screen.1 as f32 / 1080.0;
+                    let (nx, ny) = match self.find_no(&yes) {
+                        Some(no) => (no.x, no.y),
+                        None => (yes.x - (393.0 * scale) as i32, yes.y),
+                    };
+                    self.press(nx, ny)?;
+                    self.stop_moving();
+                    if self.options.chime {
+                        audio::play_async(sound::chime_wav(self.options.chime_volume));
+                    }
+                    self.log(&format!("FOUND {}! Catch it yourself.", target.to_uppercase()));
+                    return Ok(BattleEnd::Found(target));
                 }
-                self.log(&format!("FOUND {}! Catch it yourself.", target.to_uppercase()));
-                return Ok(BattleEnd::Found(target));
-            }
-            // Not a target, but close enough to be a misread: do not click
-            // anything, beep and stop so the player can look at the name.
-            if self.options.pause_unclear && (score >= UNCLEAR_LEVEL as f64 || name.len() <= 2) {
-                let who = closest.unwrap_or_else(|| "a target".to_string());
-                let message = format!(
-                    "Not sure what it found: '{name}' is {:.0}% like {who}. Paused with the box open — check the screen.",
-                    score * 100.0
-                );
-                return Err(self.pause(&message));
+                name::Reading::Unclear { closest, score } => {
+                    // Close to a target and not another known Eleon: do not
+                    // click anything, beep and stop so the player can look.
+                    if self.options.pause_unclear {
+                        let who = if closest.is_empty() {
+                            "a target".to_string()
+                        } else {
+                            closest
+                        };
+                        let message = format!(
+                            "Not sure what it found: '{name}' is {:.0}% like {who}. Paused with the box open — check the screen.",
+                            score * 100.0
+                        );
+                        return Err(self.pause(&message));
+                    }
+                }
+                name::Reading::Other(known) => {
+                    if !known.is_empty() {
+                        self.log(&format!(
+                            "It is {}, not a target. Running away.",
+                            title_case(&known)
+                        ));
+                    }
+                }
             }
 
             // Wrong Eleon: run away and get back to the grass.

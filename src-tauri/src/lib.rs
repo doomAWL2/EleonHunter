@@ -627,24 +627,31 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     }
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
 
-    // "Stop at any Eleon of this rarity": add every catchable Eleon from the
-    // local catalog with a chosen rarity to the names the hunter watches for.
+    // Every catchable Eleon from the local catalog: the hunter uses the whole
+    // list to tell another Eleon (for example Merringe) from a misread of a
+    // target. "Stop at any Eleon of this rarity" adds the chosen rarities to
+    // the names the hunter watches for.
     let mut combined = picked.clone();
-    if !settings.rarity_targets.is_empty() {
-        if let Ok(file) = ensure_data_file(app) {
-            if let Ok(text) = std::fs::read_to_string(&file) {
-                if let Ok(raw) = serde_json::from_str::<RawCatalog>(&text) {
-                    for e in raw.eleons {
-                        if !e.catchable {
-                            continue;
-                        }
-                        let rarity = e.rarity.as_deref().unwrap_or("").trim().to_ascii_lowercase();
-                        if settings.rarity_targets.contains(&rarity) {
-                            let name = e.name.trim().to_string();
-                            if !name.is_empty() && !combined.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
-                                combined.push(name);
-                            }
-                        }
+    let mut known: Vec<String> = Vec::new();
+    if let Ok(file) = ensure_data_file(app) {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            if let Ok(raw) = serde_json::from_str::<RawCatalog>(&text) {
+                for e in raw.eleons {
+                    if !e.catchable {
+                        continue;
+                    }
+                    let name = e.name.trim().to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    if !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+                        known.push(name.clone());
+                    }
+                    let rarity = e.rarity.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+                    if settings.rarity_targets.contains(&rarity)
+                        && !combined.iter().any(|c| c.eq_ignore_ascii_case(&name))
+                    {
+                        combined.push(name);
                     }
                 }
             }
@@ -733,6 +740,7 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
         pause_unclear: settings.pause_unclear,
         anti_afk: settings.anti_afk,
         anti_afk_seconds: settings.anti_afk_minutes as f32 * 60.0,
+        known_names: known,
     };
 
     match eleon_core::start_with(&combined, sink, options) {

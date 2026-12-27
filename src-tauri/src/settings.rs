@@ -158,23 +158,47 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
     Ok(settings)
 }
 
-/// Read `settings.json`. A missing or broken file gives the default settings.
-pub fn load(path: &std::path::Path) -> Settings {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Settings::default();
-    };
-    let Ok(parsed) = serde_json::from_str::<Settings>(&text) else {
-        return Settings::default();
-    };
-    sanitize(parsed).unwrap_or_default()
+/// The backup copy written before each save, next to `settings.json`.
+fn backup_path(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_file_name("settings.backup.json")
 }
 
-/// Write `settings.json` (pretty JSON, easy to read by hand).
+fn read_settings(path: &std::path::Path) -> Option<Settings> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let parsed = serde_json::from_str::<Settings>(&text).ok()?;
+    sanitize(parsed).ok()
+}
+
+/// Read `settings.json`. A missing or broken file gives the default settings;
+/// a broken file falls back to the backup copy from the last save.
+pub fn load(path: &std::path::Path) -> Settings {
+    if let Some(settings) = read_settings(path) {
+        return settings;
+    }
+    if let Some(settings) = read_settings(&backup_path(path)) {
+        return settings;
+    }
+    Settings::default()
+}
+
+/// Write `settings.json` (pretty JSON, easy to read by hand). The old file is
+/// kept as `settings.backup.json` and the new text goes to a temp file first,
+/// so a crash or a closed app during the write cannot leave a broken file.
 pub fn save(path: &std::path::Path, settings: &Settings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
     }
     let text = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Could not write settings: {e}"))?;
-    std::fs::write(path, text).map_err(|e| format!("Could not save settings: {e}"))
+    let tmp = path.with_file_name("settings.json.tmp");
+    std::fs::write(&tmp, &text).map_err(|e| format!("Could not save settings: {e}"))?;
+    if path.exists() {
+        let _ = std::fs::copy(path, backup_path(path));
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        // Some antivirus tools block the rename for a moment: write in place.
+        std::fs::write(path, &text).map_err(|e| format!("Could not save settings: {e}"))?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
 }
