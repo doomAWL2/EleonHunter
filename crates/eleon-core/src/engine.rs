@@ -434,19 +434,56 @@ impl Hunt {
         Ok(())
     }
 
-    /// Read the Eleon's name from the "Run away from ...?" box above Yes.
+    /// Read the Eleon's name from the "Are you sure you want to run away
+    /// from ...?" box above Yes. The box can be light with dark text or
+    /// dark with white text, so try a few copies until one gives a name.
     fn read_name(&self, yes: &ocr::Word) -> String {
         let scale = self.screen.1 as f32 / 1080.0;
-        let left = (yes.x as f32 - 500.0 * scale) as i32;
-        let top = (yes.y as f32 - 230.0 * scale) as i32;
-        let width = (720.0 * scale) as i32;
-        let height = (125.0 * scale) as i32;
+        let left = (yes.x as f32 - 560.0 * scale) as i32;
+        let top = (yes.y as f32 - 245.0 * scale) as i32;
+        let width = (880.0 * scale) as i32;
+        let height = (140.0 * scale) as i32;
+        let Ok(raw) = screen::capture(left, top, width, height) else {
+            return String::new();
+        };
+        // Windows OCR accepts images up to about 2600 pixels wide.
+        let upscale = raw.width.max(raw.height) * 2 <= 2400;
+        let mut tries: Vec<Frame> = Vec::new();
+        // Light box with dark text, as in the current game.
+        tries.push(if upscale { raw.upscaled(2) } else { raw.clone() });
+        tries.push(raw.clone());
+        // Dark box with white text, as in older game versions.
+        let dark = raw.thresholded(170);
+        tries.push(if upscale { dark.upscaled(2) } else { dark });
+        for prepared in tries {
+            if let Ok(words) = ocr::words(&prepared) {
+                let name = name::name_from_prompt(&ocr::join_text(&words));
+                if !name.is_empty() {
+                    return name;
+                }
+            }
+        }
+        String::new()
+    }
+
+    /// Read the wild Eleon's name from the top-right battle panel. Used when
+    /// the confirm box text cannot be read.
+    fn panel_name(&self) -> String {
+        let (w, h) = (self.screen.0 as f32, self.screen.1 as f32);
+        let left = (0.68 * w) as i32;
+        let top = (0.03 * h) as i32;
+        let width = (w - 0.68 * w) as i32;
+        let height = (0.14 * h) as i32;
         let Ok(raw) = screen::capture(left, top, width, height) else {
             return String::new();
         };
         let prepared = raw.thresholded(170).upscaled(2);
         match ocr::words(&prepared) {
-            Ok(words) => name::name_from_prompt(&ocr::join_text(&words)),
+            Ok(words) => {
+                let texts: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
+                let refs: Vec<&str> = texts.iter().map(|t| t.as_str()).collect();
+                name::name_from_panel(&refs)
+            }
             Err(_) => String::new(),
         }
     }
@@ -655,6 +692,18 @@ impl Hunt {
 
             std::thread::sleep(Duration::from_millis(300));
             let mut name = self.read_name(&yes);
+            if name.is_empty() {
+                // The confirm box can be hard to read. The wild Eleon's name
+                // is also in the top-right battle panel.
+                let panel = self.panel_name();
+                if !panel.is_empty() {
+                    name = panel;
+                    if self.panel_says_enraged() {
+                        enraged = true;
+                    }
+                    self.log("Read the name from the battle panel.");
+                }
+            }
             if name::says_enraged(&name) {
                 enraged = true;
             }

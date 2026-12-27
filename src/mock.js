@@ -277,7 +277,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.4.0";
+      return "0.4.1";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -285,14 +285,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.4.0",
-          latest: "0.4.1",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.4.1/EleonHunter-Setup-x64.exe",
+          current: "0.4.1",
+          latest: "0.4.2",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.4.2/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.4.0", latest: "0.4.0", url: null, size: 0, notes: null };
+      return { available: false, current: "0.4.0", latest: "0.4.1", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {

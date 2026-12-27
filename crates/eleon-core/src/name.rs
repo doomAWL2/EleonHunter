@@ -61,6 +61,27 @@ pub fn name_from_prompt(text: &str) -> String {
     }
 }
 
+/// Pick the Eleon name from the words of the top-right battle panel
+/// ("Lv.14", "Cocoonome", "HP", "42/42"). Returns an empty string when
+/// there is not exactly one clear name.
+pub fn name_from_panel(words: &[&str]) -> String {
+    let mut found: Vec<String> = Vec::new();
+    for word in words {
+        let n = normalize(word);
+        if n.len() < 3 || matches!(n.as_str(), "enraged" | "level" | "wild") {
+            continue;
+        }
+        if !found.contains(&n) {
+            found.push(n);
+        }
+    }
+    if found.len() == 1 {
+        found.remove(0)
+    } else {
+        String::new()
+    }
+}
+
 /// True when the OCR text of the top-right panel says the Eleon is enraged.
 pub fn says_enraged(text: &str) -> bool {
     normalize(text).contains("enrage")
@@ -101,6 +122,29 @@ mod tests {
         assert_eq!(similarity("", "abc"), 0.0);
         let s = similarity("vinuki", "puppetear");
         assert!(s < 0.4, "score was {s}");
+    }
+
+    #[test]
+    fn extracts_name_from_longer_prompt() {
+        assert_eq!(
+            name_from_prompt("Are you sure you want to run away from Cocoonome?"),
+            "cocoonome"
+        );
+        assert_eq!(name_from_prompt("Are you sure you want to run away"), "");
+    }
+
+    #[test]
+    fn picks_name_from_panel() {
+        assert_eq!(
+            name_from_panel(&["Lv.14", "Cocoonome", "HP", "42/42"]),
+            "cocoonome"
+        );
+        assert_eq!(
+            name_from_panel(&["Enraged", "Cocoonome", "Lv.14"]),
+            "cocoonome"
+        );
+        assert_eq!(name_from_panel(&["Lv.14", "HP", "42/42"]), "");
+        assert_eq!(name_from_panel(&["Cocoonome", "Other"]), "");
     }
 
     #[test]

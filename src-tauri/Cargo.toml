@@ -1,6 +1,6 @@
 [package]
 name = "eleon-hunter"
-version = "0.4.0"
+version = "0.4.1"
 description = "Eleon Hunter: a wiki browser and catch macro for Eleons on Roblox."
 authors = ["doomAWL2"]
 license = "AGPL-3.0-or-later"

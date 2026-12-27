@@ -61,7 +61,9 @@ sprites from eleonadventure.com.
    it sees one, it walks toward it (turning the camera when nothing is in
    sight) and paces on the spot in the grass when there is nothing to walk to.
 3. When a battle starts it clicks **Run**, then **Yes**.
-4. It reads the Eleon's name from the *"Run away from ...?"* box.
+4. It reads the Eleon's name from the *"Are you sure you want to run away
+   from ...?"* box. If that text cannot be read, it reads the wild Eleon's
+   name from the top-right battle panel instead.
    - **Not your target:** it clicks **Yes**, clicks **Continue**, waits for the
      cooldown (about 3.5 seconds) while doing random WASD movements so the game
      does not mark you as away, and starts again.
@@ -258,7 +260,7 @@ Windows-only parts (screen capture, input, OCR, audio) are type-checked with
 | "!" marker | Orange colour blobs in the game view; a tall bar with a small dot under it. |
 | Grass | Green pixels with edge texture, checked in 8 directions around the character. |
 | Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
-| Eleon name | Windows OCR over the *"Run away from ...?"* box, compared with the target using a fuzzy match (60% or a substring match counts). |
+| Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback), compared with the target using a fuzzy match (60% or a substring match counts). |
 | Enraged | Windows OCR over the name panel in the top right. |
 | Stuck | Small screenshots are compared once per second; no change means it backs off. |
 
