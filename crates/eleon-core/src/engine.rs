@@ -18,6 +18,9 @@ pub const STUCK_LEVEL: f32 = 2.0; // raise if it keeps walking into walls
 pub const NO_ENCOUNTER_LIMIT: f32 = 300.0; // seconds without a real battle before walking back
 pub const GRASS_LEVEL: f32 = 0.2; // higher = fussier about what counts as grass
 pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
+/// A name that looks this much like a target, but not enough to count as a
+/// match, pauses the hunt so a wrong click cannot lose the Eleon.
+pub const UNCLEAR_LEVEL: f32 = 0.45;
 
 /// Where each button appears on screen: left, top, right, bottom (0..1).
 const RUN_AREA: (f32, f32, f32, f32) = (0.6, 0.6, 1.0, 1.0);
@@ -31,6 +34,8 @@ pub enum HuntEvent {
     Encounters(u32),
     Finished {
         found: bool,
+        /// True when the hunt stopped because it was not sure what it found.
+        paused: bool,
         target: String,
         reason: String,
     },
@@ -49,6 +54,12 @@ pub struct HuntOptions {
     pub walk_back_seconds: f32,
     /// Keep the screen and PC awake while hunting.
     pub keep_awake: bool,
+    /// Stop with a warning noise when the name read from the box is unclear.
+    pub pause_unclear: bool,
+    /// Press Space (Jump) when the user gives no input for a while.
+    pub anti_afk: bool,
+    /// Seconds without user input before the anti-AFK Jump press.
+    pub anti_afk_seconds: f32,
 }
 
 impl Default for HuntOptions {
@@ -59,6 +70,9 @@ impl Default for HuntOptions {
             walk_back: true,
             walk_back_seconds: NO_ENCOUNTER_LIMIT,
             keep_awake: true,
+            pause_unclear: true,
+            anti_afk: true,
+            anti_afk_seconds: 300.0,
         }
     }
 }
@@ -77,33 +91,46 @@ impl HuntControl {
 enum Halt {
     Stopped,
     Message(String),
+    /// Stopped because the name read from the box was unclear.
+    Unclear(String),
 }
 
 enum BattleEnd {
     Escaped,
-    Found,
+    Found(String),
 }
 
 type Sink = Arc<dyn Fn(HuntEvent) + Send + Sync>;
 
-/// Start hunting for `target` on a background thread with the default options.
+/** Start hunting for `target` on a background thread with the default options. */
 pub fn start(target: &str, sink: impl Fn(HuntEvent) + Send + Sync + 'static) -> Result<HuntControl, String> {
-    start_with(target, sink, HuntOptions::default())
+    start_with(&[target.to_string()], sink, HuntOptions::default())
 }
 
-/// Start hunting for `target` on a background thread.
+/// Start hunting for any Eleon in `targets` on a background thread.
 pub fn start_with(
-    target: &str,
+    targets: &[String],
     sink: impl Fn(HuntEvent) + Send + Sync + 'static,
     options: HuntOptions,
 ) -> Result<HuntControl, String> {
-    let target = name::normalize(target);
-    if target.is_empty() {
-        return Err("Type an Eleon name first.".to_string());
+    let mut wanted: Vec<String> = Vec::new();
+    for target in targets {
+        let target = name::normalize(target);
+        if !target.is_empty() && !wanted.contains(&target) {
+            wanted.push(target);
+        }
+    }
+    if wanted.is_empty() {
+        return Err("Pick a catchable Eleon first.".to_string());
     }
     let options = HuntOptions {
         chime_volume: options.chime_volume.clamp(0.0, 1.0),
         walk_back_seconds: options.walk_back_seconds.clamp(10.0, 3600.0),
+        anti_afk_seconds: if options.anti_afk {
+            options.anti_afk_seconds.clamp(20.0, 3600.0)
+        } else {
+            0.0
+        },
         ..options
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -117,18 +144,24 @@ pub fn start_with(
                 power::keep_awake(true);
             }
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut hunt = Hunt::new(target.clone(), stop_thread, sink_thread.clone(), options.clone());
+                let mut hunt = Hunt::new(wanted.clone(), stop_thread, sink_thread.clone(), options.clone());
                 hunt.run()
             }));
             if options.keep_awake {
                 power::keep_awake(false);
             }
-            let (found, reason) = match result {
-                Ok((found, reason)) => (found, reason),
-                Err(_) => (false, "The hunter hit an unexpected error and stopped.".to_string()),
+            let (found, paused, target, reason) = match result {
+                Ok(done) => done,
+                Err(_) => (
+                    false,
+                    false,
+                    String::new(),
+                    "The hunter hit an unexpected error and stopped.".to_string(),
+                ),
             };
             sink_thread(HuntEvent::Finished {
                 found,
+                paused,
                 target,
                 reason,
             });
@@ -138,7 +171,7 @@ pub fn start_with(
 }
 
 struct Hunt {
-    target: String,
+    targets: Vec<String>,
     stop: Arc<AtomicBool>,
     sink: Sink,
     options: HuntOptions,
@@ -150,14 +183,20 @@ struct Hunt {
     encounters: u32,
     last_normal: Instant,
     next_wander: Instant,
+    /// Last time the user touched the keyboard or mouse.
+    last_user: Instant,
+    /// Last time the anti-AFK Jump was pressed.
+    last_afk: Instant,
+    /// Last Windows input tick that was looked at.
+    seen_input: u32,
 }
 
 impl Hunt {
-    fn new(target: String, stop: Arc<AtomicBool>, sink: Sink, options: HuntOptions) -> Self {
+    fn new(targets: Vec<String>, stop: Arc<AtomicBool>, sink: Sink, options: HuntOptions) -> Self {
         screen::init_dpi();
         let now = Instant::now();
         Hunt {
-            target,
+            targets,
             stop,
             sink,
             options,
@@ -169,6 +208,9 @@ impl Hunt {
             encounters: 0,
             last_normal: now,
             next_wander: now,
+            last_user: now,
+            last_afk: now,
+            seen_input: input::last_input_tick(),
         }
     }
 
@@ -193,6 +235,76 @@ impl Hunt {
             audio::play_sync(&beep);
         }
         Halt::Message(message.to_string())
+    }
+
+    /// Stop moving, say why, and play a two-tone warning. The battle box stays
+    /// open so the player can look at it before anything else happens.
+    fn pause(&mut self, message: &str) -> Halt {
+        self.stop_moving();
+        self.log(message);
+        for i in 0..8 {
+            let freq = if i % 2 == 0 { 700.0 } else { 1300.0 };
+            audio::play_sync(&sound::tone_wav(freq, 0.12, VOLUME));
+        }
+        Halt::Unclear(message.to_string())
+    }
+
+    /// The target that best matches the name read from the box, if any.
+    fn match_target(&self, read: &str) -> Option<String> {
+        let mut best: Option<(String, f64)> = None;
+        for target in &self.targets {
+            if name::is_match(read, target) {
+                let score = name::similarity(read, target);
+                if best.as_ref().map(|(_, b)| score > *b).unwrap_or(true) {
+                    best = Some((target.clone(), score));
+                }
+            }
+        }
+        best.map(|(target, _)| target)
+    }
+
+    /// The closest target to the name read from the box, and its score.
+    fn closest_target(&self, read: &str) -> (Option<String>, f64) {
+        let mut best: Option<(String, f64)> = None;
+        for target in &self.targets {
+            let score = name::similarity(read, target);
+            if best.as_ref().map(|(_, b)| score > *b).unwrap_or(true) {
+                best = Some((target.clone(), score));
+            }
+        }
+        best.map(|(t, s)| (Some(t), s)).unwrap_or((None, 0.0))
+    }
+
+    /// Press Space (Jump) when the user has not touched the keyboard or mouse
+    /// for a while, so Roblox does not kick the player for being away. Any
+    /// input from the user resets the wait.
+    fn anti_afk(&mut self, now: Instant) {
+        if !self.options.anti_afk {
+            return;
+        }
+        let last = input::last_input_tick();
+        if last != 0 && last != self.seen_input {
+            self.seen_input = last;
+            let own = input::own_input_tick();
+            let diff = last.wrapping_sub(own);
+            // Input that is not one of our own synthetic events is the user.
+            if diff > 40 && diff < 0x8000_0000 {
+                self.last_user = now;
+            }
+        }
+        let due = self.options.anti_afk_seconds;
+        if due <= 0.0 {
+            return;
+        }
+        if now.duration_since(self.last_user.max(self.last_afk)).as_secs_f32() >= due {
+            self.last_afk = now;
+            input::tap_key(' ');
+            let minutes = (due / 60.0).round().max(1.0) as u32;
+            self.log(&format!(
+                "Anti-AFK: pressed Jump after {minutes} minute{} with no input from you.",
+                if minutes == 1 { "" } else { "s" }
+            ));
+        }
     }
 
     // ---------- movement ----------
@@ -382,6 +494,7 @@ impl Hunt {
         loop {
             self.check()?;
             let now = Instant::now();
+            self.anti_afk(now);
             let passed = now.duration_since(last).as_secs_f32().min(0.1);
             last = now;
             if now.duration_since(checked).as_secs_f32() > 0.4 {
@@ -487,6 +600,7 @@ impl Hunt {
         while Instant::now() < end {
             self.check()?;
             let now = Instant::now();
+            self.anti_afk(now);
             if now >= self.next_wander {
                 let frame = screen::full_screen().ok();
                 self.wander(frame.as_ref());
@@ -550,12 +664,17 @@ impl Hunt {
                 self.last_normal = Instant::now();
                 self.trail.clear(Instant::now());
             }
-            let score = name::similarity(&name, &self.target);
+            let (closest, score) = self.closest_target(&name);
             self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
             if name.is_empty() {
-                return Err(self.fail("Couldn't read the name. Stopping with the box open."));
+                let message = "Couldn't read the name. Paused with the box open — check the screen.";
+                return Err(if self.options.pause_unclear {
+                    self.pause(message)
+                } else {
+                    self.fail(message)
+                });
             }
-            if name::is_match(&name, &self.target) {
+            if let Some(target) = self.match_target(&name) {
                 // Press No: keep the box open for the player.
                 let scale = self.screen.1 as f32 / 1080.0;
                 let (nx, ny) = match self.find_no(&yes) {
@@ -567,8 +686,18 @@ impl Hunt {
                 if self.options.chime {
                     audio::play_async(sound::chime_wav(self.options.chime_volume));
                 }
-                self.log(&format!("FOUND {}! Catch it yourself.", self.target.to_uppercase()));
-                return Ok(BattleEnd::Found);
+                self.log(&format!("FOUND {}! Catch it yourself.", target.to_uppercase()));
+                return Ok(BattleEnd::Found(target));
+            }
+            // Not a target, but close enough to be a misread: do not click
+            // anything, beep and stop so the player can look at the name.
+            if self.options.pause_unclear && (score >= UNCLEAR_LEVEL as f64 || name.len() <= 2) {
+                let who = closest.unwrap_or_else(|| "a target".to_string());
+                let message = format!(
+                    "Not sure what it found: '{name}' is {:.0}% like {who}. Paused with the box open — check the screen.",
+                    score * 100.0
+                );
+                return Err(self.pause(&message));
             }
 
             // Wrong Eleon: run away and get back to the grass.
@@ -599,21 +728,23 @@ impl Hunt {
         Err(self.fail("Couldn't get out of the battle. Stopping."))
     }
 
-    fn finish_halt(&mut self, halt: Halt) -> (bool, String) {
+    /// (found, paused, found target name, reason)
+    fn finish_halt(&mut self, halt: Halt) -> (bool, bool, String, String) {
         self.stop_moving();
         match halt {
-            Halt::Stopped => (false, "Stopped.".to_string()),
-            Halt::Message(message) => (false, message),
+            Halt::Stopped => (false, false, String::new(), "Stopped.".to_string()),
+            Halt::Message(message) => (false, false, String::new(), message),
+            Halt::Unclear(message) => (false, true, String::new(), message),
         }
     }
 
-    /// Hunt until the target is found, the user stops it, or something fails.
-    fn run(&mut self) -> (bool, String) {
+    /// Hunt until a target is found, the user stops it, or something fails.
+    fn run(&mut self) -> (bool, bool, String, String) {
         self.last_normal = Instant::now();
         self.trail.clear(Instant::now());
         self.log(&format!(
             "Hunting {}. Stand in the grass and keep the game in front.",
-            self.target
+            self.targets.join(", ")
         ));
         loop {
             let run_button = match self.seek() {
@@ -630,8 +761,13 @@ impl Hunt {
                         return self.finish_halt(halt);
                     }
                 }
-                Ok(BattleEnd::Found) => {
-                    return (true, format!("Found {}! Macro stopped.", self.target));
+                Ok(BattleEnd::Found(target)) => {
+                    return (
+                        true,
+                        false,
+                        target.clone(),
+                        format!("Found {target}! Macro stopped."),
+                    );
                 }
                 Err(halt) => return self.finish_halt(halt),
             }

@@ -14,6 +14,13 @@ catch macro in one window.
   Pick up to **2 type** chips at a time (Eleons with either type), click rarity
   chips on or off (Common, Rare, Legendary, Mythical, or **All rarities** to
   turn them all on or off), search by name, and let the macro do the walking.
+  **Pick up to 4 Eleons at once** as targets: click a card to add it, click it
+  again (or press × in the Targets list) to take it out. The hunt stops for
+  any of them.
+- **Hunt stats and past hunts** — a small always-on-top bar over the game
+  shows the time, encounters, encounters per hour and the targets while a hunt
+  runs. Every finished hunt (found, stopped or paused) is saved in
+  `hunts.json` and listed under **Past hunts** on the Hunter page.
 - **One window** — sidebar with Wiki, Hunter and Settings, a close button for
   the sidebar, fullscreen (F11 or the top bar button), resizable, no
   File/View/Help menu bar.
@@ -28,7 +35,9 @@ catch macro in one window.
   left-click opens the window.
 - **Settings page** — keybinds, tray behavior, the start page, the chime and its
   volume, walk-back on/off and minutes, keep the screen awake while hunting,
-  and the update check on start. Every change saves by itself.
+  pause when not sure what it found, anti-AFK Jump on/off and minutes, **also
+  stop for these rarities** (Common, Rare, Legendary, Mythical), the stats
+  overlay on/off, and the update check on start. Every change saves by itself.
 - **Chime** — when the target Eleon shows up, the hunter plays a chime and
   stops by itself.
 - **Built-in updater** — **Check for updates** in the sidebar (or the green
@@ -56,9 +65,17 @@ sprites from eleonadventure.com.
    - **Not your target:** it clicks **Yes**, clicks **Continue**, waits for the
      cooldown (about 3.5 seconds) while doing random WASD movements so the game
      does not mark you as away, and starts again.
-   - **Your target:** it clicks **No** (so the box stays open for you), plays
-     the chime, and stops the macro.
-5. If there was no normal (non-enraged) battle for the time set in Settings
+   - **Your target** (any of the picked Eleons, and any Eleon with a rarity
+     chosen under **Also stop for these rarities**): it clicks **No** (so the
+     box stays open for you), plays the chime, and stops the macro.
+   - **Not sure** (the name could not be read, or it is close to a target but
+     not close enough, or it has 1–2 letters): with **Pause when not sure what
+     it found** on (default), the macro clicks nothing, plays a two-tone
+     warning and stops with the box open so you can look at it.
+5. **Anti-AFK:** when you give no keyboard or mouse input for a while (5
+   minutes by default), it taps Space (Jump) once so Roblox does not kick you
+   from the server. Any input from you resets the wait; it can be turned off.
+6. If there was no normal (non-enraged) battle for the time set in Settings
    (5 minutes by default), it walks back along the path it came from to the
    place of the last real encounter and tries again. This can be turned off.
 

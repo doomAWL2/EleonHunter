@@ -36,6 +36,16 @@ pub struct Settings {
     pub walk_back: bool,
     pub walk_back_minutes: u32,
     pub keep_awake: bool,
+    /// Stop with a warning noise when the Eleon name read is unclear.
+    pub pause_unclear: bool,
+    /// Press Space (Jump) when the user gives no input for a while.
+    pub anti_afk: bool,
+    /// Minutes without user input before the anti-AFK Jump press.
+    pub anti_afk_minutes: u32,
+    /// Rarities (lowercase ids) that also stop the hunt.
+    pub rarity_targets: Vec<String>,
+    /// Show the small stats bar over the game while hunting.
+    pub overlay: bool,
 }
 
 impl Default for Settings {
@@ -58,6 +68,11 @@ impl Default for Settings {
             walk_back: true,
             walk_back_minutes: 5,
             keep_awake: true,
+            pause_unclear: true,
+            anti_afk: true,
+            anti_afk_minutes: 5,
+            rarity_targets: Vec::new(),
+            overlay: true,
         }
     }
 }
@@ -131,6 +146,15 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
     }
     settings.chime_volume = settings.chime_volume.min(100);
     settings.walk_back_minutes = settings.walk_back_minutes.clamp(1, 30);
+    settings.anti_afk_minutes = settings.anti_afk_minutes.clamp(1, 15);
+    let mut rarities: Vec<String> = Vec::new();
+    for raw in &settings.rarity_targets {
+        let id = raw.trim().to_ascii_lowercase();
+        if matches!(id.as_str(), "common" | "rare" | "legendary" | "mythical") && !rarities.contains(&id) {
+            rarities.push(id);
+        }
+    }
+    settings.rarity_targets = rarities;
     Ok(settings)
 }
 

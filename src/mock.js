@@ -10,6 +10,7 @@ const SAMPLE_SOURCE = bundledCatalog.source;
 const SAMPLE_NOTE = "Preview catalog. In the desktop app this list comes from your local data file.";
 
 const SETTINGS_KEY = "eleonHunterSettings";
+const HUNTS_KEY = "eleonHunterHunts";
 const DEFAULT_SETTINGS = {
   startKey: { code: 117, label: "F6" },
   stopKey: { code: 118, label: "F7" },
@@ -22,6 +23,11 @@ const DEFAULT_SETTINGS = {
   walkBack: true,
   walkBackMinutes: 5,
   keepAwake: true,
+  pauseUnclear: true,
+  antiAfk: true,
+  antiAfkMinutes: 5,
+  rarityTargets: [],
+  overlay: true,
 };
 
 function loadMockSettings() {
@@ -37,10 +43,38 @@ function loadMockSettings() {
 export function createMock() {
   const listeners = new Map();
   const timers = new Set();
-  const state = { running: false, armed: false, target: null, status: "Ready", encounters: 0, found: false };
+  const state = {
+    running: false,
+    armed: false,
+    target: null,
+    targets: [],
+    status: "Ready",
+    encounters: 0,
+    found: false,
+    paused: false,
+    startedAt: null,
+  };
   let view = "hunter";
   let fullscreen = false;
   let settings = loadMockSettings();
+  let hunts = loadMockHunts();
+
+  function loadMockHunts() {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(HUNTS_KEY) || "[]");
+      if (Array.isArray(raw)) return raw;
+    } catch (err) {
+      /* ignore */
+    }
+    return [];
+  }
+  function saveMockHunts() {
+    try {
+      window.localStorage.setItem(HUNTS_KEY, JSON.stringify(hunts));
+    } catch (err) {
+      /* ignore */
+    }
+  }
 
   function emit(event, payload) {
     const set = listeners.get(event);
@@ -87,21 +121,46 @@ export function createMock() {
       if (next === "wiki" || next === "hunter" || next === "settings") view = next;
     },
     async setSidebar() {},
-    async setHuntingReady(name) {
+    async setHuntingReady(targets) {
       if (state.running) return;
-      state.armed = !!name;
-      state.target = name || null;
-      state.status = name ? `Ready to hunt ${name}` : "Ready";
+      const list = (Array.isArray(targets) ? targets : targets ? [targets] : []).filter(Boolean);
+      state.armed = list.length > 0;
+      state.targets = list;
+      state.target = list[0] || null;
+      state.status = list.length ? `Ready to hunt ${list.join(", ")}` : "Ready";
       state.found = false;
+      state.paused = false;
       emitState();
     },
-    async startHunt(name) {
+    async getHunts() {
+      return JSON.parse(JSON.stringify(hunts));
+    },
+    async clearHunts() {
+      hunts = [];
+      saveMockHunts();
+      emit("hunts-changed", []);
+      return [];
+    },
+    async startHunt(targets) {
       if (state.running) throw new Error("A hunt is already running.");
-      if (!name) throw new Error("Pick a catchable Eleon first.");
+      const list = (Array.isArray(targets) ? targets : targets ? [targets] : []).filter(Boolean);
+      if (!list.length) throw new Error("Pick a catchable Eleon first.");
+      const name = list[0];
       clearTimers();
-      Object.assign(state, { running: true, armed: true, target: name, status: "Hunting...", encounters: 0, found: false });
+      const startedAt = Date.now();
+      Object.assign(state, {
+        running: true,
+        armed: true,
+        target: name,
+        targets: list,
+        status: "Hunting...",
+        encounters: 0,
+        found: false,
+        paused: false,
+        startedAt,
+      });
       emitState();
-      log(`Hunting: ${name}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
+      log(`Hunting: ${list.join(", ")}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
       const script = [
         [
           900,
@@ -136,6 +195,19 @@ export function createMock() {
           () => {
             log(`FOUND ${String(name).toUpperCase()}! Catch it yourself.`);
             Object.assign(state, { running: false, found: true, status: `Found ${name}! Stopped.` });
+            hunts.unshift({
+              targets: list,
+              startedAt,
+              seconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+              encounters: state.encounters,
+              found: true,
+              paused: false,
+              foundName: name,
+              reason: "",
+            });
+            hunts = hunts.slice(0, 100);
+            saveMockHunts();
+            emit("hunts-changed", JSON.parse(JSON.stringify(hunts)));
             emitState();
           },
         ],
@@ -151,6 +223,19 @@ export function createMock() {
       if (!state.running) return;
       log("Stopped.");
       Object.assign(state, { running: false, status: "Stopped" });
+      hunts.unshift({
+        targets: state.targets,
+        startedAt: state.startedAt || Date.now(),
+        seconds: Math.max(0, Math.round((Date.now() - (state.startedAt || Date.now())) / 1000)),
+        encounters: state.encounters,
+        found: false,
+        paused: false,
+        foundName: "",
+        reason: "Stopped.",
+      });
+      hunts = hunts.slice(0, 100);
+      saveMockHunts();
+      emit("hunts-changed", JSON.parse(JSON.stringify(hunts)));
       emitState();
     },
     async toggleFullscreen() {
@@ -192,7 +277,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.3.0";
+      return "0.4.0";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -200,14 +285,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.3.0",
-          latest: "0.3.1",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.3.1/EleonHunter-Setup-x64.exe",
+          current: "0.4.0",
+          latest: "0.4.1",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.4.1/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.3.0", latest: "0.3.0", url: null, size: 0, notes: null };
+      return { available: false, current: "0.4.0", latest: "0.4.0", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -246,10 +331,10 @@ export function createMock() {
       e.preventDefault();
       if (view !== "hunter") {
         log(`${settings.startKey.label} works on the Hunter page. Pick an Eleon there first.`);
-      } else if (!state.armed || !state.target) {
+      } else if (!state.armed || !state.targets.length) {
         log(`Select a catchable Eleon first, then press ${settings.startKey.label}.`);
       } else if (!state.running) {
-        mock.startHunt(state.target).catch((err) => log(err.message || String(err)));
+        mock.startHunt(state.targets).catch((err) => log(err.message || String(err)));
       }
     } else if (code === Number(settings.stopKey.code)) {
       e.preventDefault();

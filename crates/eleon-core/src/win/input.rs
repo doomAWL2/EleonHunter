@@ -1,14 +1,44 @@
 //! Keyboard and mouse input with SendInput. Scan codes are used for WASD so
 //! the game reads them the same way it reads a real keyboard.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use super::screen::screen_size;
 
+/// Tick count right after the last input Eleon Hunter sent itself. Used to
+/// tell our own moves apart from the user's keyboard and mouse.
+static OWN_INPUT_TICK: AtomicU32 = AtomicU32::new(0);
+
 fn send(input: INPUT) {
     unsafe {
         let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+        OWN_INPUT_TICK.store(GetTickCount(), Ordering::Relaxed);
     }
+}
+
+/// Windows tick count of the last keyboard or mouse input of any kind
+/// (the user's or ours). 0 when Windows does not give one.
+pub fn last_input_tick() -> u32 {
+    unsafe {
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if GetLastInputInfo(&mut info).as_bool() {
+            info.dwTime
+        } else {
+            0
+        }
+    }
+}
+
+/// Tick count of the last input Eleon Hunter sent itself.
+pub fn own_input_tick() -> u32 {
+    OWN_INPUT_TICK.load(Ordering::Relaxed)
 }
 
 fn key_event(scan: u16, up: bool) {
@@ -36,8 +66,16 @@ fn scan_code(key: char) -> Option<u16> {
         'a' => Some(0x1E),
         's' => Some(0x1F),
         'd' => Some(0x20),
+        ' ' => Some(0x39), // Space (Jump)
         _ => None,
     }
+}
+
+/// Press and release a key once (used by anti-AFK to Jump).
+pub fn tap_key(key: char) {
+    key_down(key);
+    std::thread::sleep(Duration::from_millis(70));
+    key_up(key);
 }
 
 pub fn key_down(key: char) {

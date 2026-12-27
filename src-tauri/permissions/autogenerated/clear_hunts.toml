@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-hunts"
+description = "Enables the clear_hunts command without any pre-configured scope."
+commands.allow = ["clear_hunts"]
+
+[[permission]]
+identifier = "deny-clear-hunts"
+description = "Denies the clear_hunts command without any pre-configured scope."
+commands.deny = ["clear_hunts"]

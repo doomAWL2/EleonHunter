@@ -45,13 +45,20 @@ function listenReal(event, handler) {
   return Promise.reject(new Error("Tauri events are not available."));
 }
 
+function cleanList(value) {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  return list.filter((v) => typeof v === "string" && v.trim() !== "");
+}
+
 const real = {
   isTauri: true,
   getCatalog: () => invokeReal("get_catalog"),
   getState: () => invokeReal("get_state"),
-  startHunt: (name) => invokeReal("start_hunt", { name }),
+  startHunt: (targets) => invokeReal("start_hunt", { targets: cleanList(targets) }),
   stopHunt: () => invokeReal("stop_hunt"),
-  setHuntingReady: (name) => invokeReal("set_hunting_ready", { name: name == null ? null : name }),
+  setHuntingReady: (targets) => invokeReal("set_hunting_ready", { targets: cleanList(targets) }),
+  getHunts: () => invokeReal("get_hunts"),
+  clearHunts: () => invokeReal("clear_hunts"),
   setView: (view) => invokeReal("set_view", { view }),
   setSidebar: (open) => invokeReal("set_sidebar", { open: !!open }),
   toggleFullscreen: () => invokeReal("toggle_fullscreen"),

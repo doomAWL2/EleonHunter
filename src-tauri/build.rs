@@ -6,6 +6,8 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "get_catalog",
                 "get_state",
+                "get_hunts",
+                "clear_hunts",
                 "start_hunt",
                 "stop_hunt",
                 "set_hunting_ready",

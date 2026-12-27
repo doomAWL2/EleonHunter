@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,12 @@ const DEFAULT_CATALOG: &str = include_str!("../data/eleons.json");
 pub(crate) const APP_WEBVIEW: &str = "app";
 const WIKI_WEBVIEW: &str = "wiki";
 const MAIN_WINDOW: &str = "main";
+/// Small always-on-top stats bar shown over the game while hunting.
+const OVERLAY_WINDOW: &str = "overlay";
+const OVERLAY_WIDTH: f64 = 520.0;
+const OVERLAY_HEIGHT: f64 = 58.0;
+/// How many past hunts are kept in hunts.json.
+const HUNTS_LIMIT: usize = 100;
 
 /// Set by "Exit" in the tray menu so the close handler lets the window close.
 static EXITING: AtomicBool = AtomicBool::new(false);
@@ -130,9 +136,42 @@ struct HuntState {
     running: bool,
     armed: bool,
     target: Option<String>,
+    targets: Vec<String>,
     status: String,
     encounters: u32,
     found: bool,
+    paused: bool,
+    /// Unix time in milliseconds when the running hunt started.
+    started_at: Option<u64>,
+}
+
+/// One past hunt, saved to hunts.json.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default, rename_all = "camelCase")]
+struct HuntRecord {
+    targets: Vec<String>,
+    started_at: u64,
+    seconds: u64,
+    encounters: u32,
+    found: bool,
+    paused: bool,
+    found_name: String,
+    reason: String,
+}
+
+impl Default for HuntRecord {
+    fn default() -> Self {
+        HuntRecord {
+            targets: Vec::new(),
+            started_at: 0,
+            seconds: 0,
+            encounters: 0,
+            found: false,
+            paused: false,
+            found_name: String::new(),
+            reason: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -166,9 +205,12 @@ struct WikiHunt {
 struct HuntProgress {
     running: bool,
     target: Option<String>,
+    targets: Vec<String>,
     status: String,
     encounters: u32,
     found: bool,
+    paused: bool,
+    started_at: Option<u64>,
 }
 
 impl Default for HuntProgress {
@@ -176,9 +218,12 @@ impl Default for HuntProgress {
         HuntProgress {
             running: false,
             target: None,
+            targets: Vec::new(),
             status: "Ready.".to_string(),
             encounters: 0,
             found: false,
+            paused: false,
+            started_at: None,
         }
     }
 }
@@ -190,7 +235,7 @@ struct RunningHunt {
 struct AppState {
     layout: Mutex<Layout>,
     settings: Mutex<settings::Settings>,
-    ready_target: Mutex<Option<String>>,
+    ready_targets: Mutex<Vec<String>>,
     progress: Mutex<HuntProgress>,
     hunt: Mutex<Option<RunningHunt>>,
     layout_tx: Mutex<Option<Sender<()>>>,
@@ -200,15 +245,18 @@ impl AppState {
     fn snapshot(&self) -> HuntState {
         let layout = *self.layout.lock().unwrap();
         let progress = self.progress.lock().unwrap().clone_shallow();
-        let ready = self.ready_target.lock().unwrap().clone();
+        let ready = self.ready_targets.lock().unwrap().clone();
         HuntState {
             view: layout.view,
             running: progress.running,
-            armed: ready.is_some() && layout.view == View::Hunter,
+            armed: !ready.is_empty() && layout.view == View::Hunter,
             target: progress.target,
+            targets: progress.targets,
             status: progress.status,
             encounters: progress.encounters,
             found: progress.found,
+            paused: progress.paused,
+            started_at: progress.started_at,
         }
     }
 }
@@ -218,9 +266,12 @@ impl HuntProgress {
         HuntProgress {
             running: self.running,
             target: self.target.clone(),
+            targets: self.targets.clone(),
             status: self.status.clone(),
             encounters: self.encounters,
             found: self.found,
+            paused: self.paused,
+            started_at: self.started_at,
         }
     }
 }
@@ -485,10 +536,67 @@ fn get_catalog(app: AppHandle) -> Result<Catalog, String> {
 // Hunt control
 // ---------------------------------------------------------------------------
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn hunts_path(app: &AppHandle) -> PathBuf {
+    data_dir(app).join("hunts.json")
+}
+
+fn load_hunts(app: &AppHandle) -> Vec<HuntRecord> {
+    std::fs::read_to_string(hunts_path(app))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<HuntRecord>>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_hunts(app: &AppHandle, hunts: &[HuntRecord]) {
+    let path = hunts_path(app);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(hunts) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
 fn emit_state(app: &AppHandle) {
     let state = app.state::<AppState>();
     let snapshot = state.snapshot();
-    let _ = app.emit_to(APP_WEBVIEW, "hunt-state", snapshot);
+    let _ = app.emit_to(APP_WEBVIEW, "hunt-state", snapshot.clone());
+    let _ = app.emit_to(OVERLAY_WINDOW, "hunt-state", snapshot);
+}
+
+/// Show or hide the small stats bar that sits over the game. When shown it is
+/// placed at the top centre of the main screen, in the free space under the
+/// game's top button, and mouse clicks pass through it to the game.
+fn show_overlay(app: &AppHandle, show: bool) {
+    let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW) else {
+        return;
+    };
+    if !show {
+        let _ = overlay.hide();
+        return;
+    }
+    if !app.state::<AppState>().settings.lock().unwrap().overlay {
+        let _ = overlay.hide();
+        return;
+    }
+    if let Ok(Some(monitor)) = overlay.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size();
+        let pos = monitor.position();
+        let width = (OVERLAY_WIDTH * scale) as i32;
+        let x = pos.x + (size.width as i32 - width) / 2;
+        let y = pos.y + (size.height as f64 * 0.055) as i32;
+        let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let _ = overlay.set_ignore_cursor_events(true);
+    let _ = overlay.show();
 }
 
 fn emit_log(app: &AppHandle, line: impl Into<String>) {
@@ -500,10 +608,16 @@ fn emit_log(app: &AppHandle, line: impl Into<String>) {
     );
 }
 
-fn start_hunt_internal(app: &AppHandle, name: &str) -> Result<(), String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err("Type an Eleon name first.".to_string());
+fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> {
+    let mut picked: Vec<String> = Vec::new();
+    for raw in names {
+        let name = raw.trim().chars().take(40).collect::<String>();
+        if !name.is_empty() && !picked.iter().any(|p| p.eq_ignore_ascii_case(&name)) {
+            picked.push(name);
+        }
+    }
+    if picked.is_empty() {
+        return Err("Pick a catchable Eleon first.".to_string());
     }
     {
         let state = app.state::<AppState>();
@@ -511,18 +625,49 @@ fn start_hunt_internal(app: &AppHandle, name: &str) -> Result<(), String> {
             return Err("The hunter is already running.".to_string());
         }
     }
+    let settings = app.state::<AppState>().settings.lock().unwrap().clone();
+
+    // "Stop at any Eleon of this rarity": add every catchable Eleon from the
+    // local catalog with a chosen rarity to the names the hunter watches for.
+    let mut combined = picked.clone();
+    if !settings.rarity_targets.is_empty() {
+        if let Ok(file) = ensure_data_file(app) {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                if let Ok(raw) = serde_json::from_str::<RawCatalog>(&text) {
+                    for e in raw.eleons {
+                        if !e.catchable {
+                            continue;
+                        }
+                        let rarity = e.rarity.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+                        if settings.rarity_targets.contains(&rarity) {
+                            let name = e.name.trim().to_string();
+                            if !name.is_empty() && !combined.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
+                                combined.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let started = now_ms();
     {
         let state = app.state::<AppState>();
         let mut progress = state.progress.lock().unwrap();
         progress.running = true;
-        progress.target = Some(name.clone());
+        progress.target = picked.first().cloned();
+        progress.targets = picked.clone();
         progress.status = "Hunting...".to_string();
         progress.encounters = 0;
         progress.found = false;
+        progress.paused = false;
+        progress.started_at = Some(started);
     }
     emit_state(app);
 
     let sink_app = app.clone();
+    let record_targets = picked.clone();
     let sink = move |event: eleon_core::HuntEvent| match event {
         eleon_core::HuntEvent::Log(line) => emit_log(&sink_app, line),
         eleon_core::HuntEvent::Encounters(count) => {
@@ -532,21 +677,46 @@ fn start_hunt_internal(app: &AppHandle, name: &str) -> Result<(), String> {
         }
         eleon_core::HuntEvent::Finished {
             found,
+            paused,
             target,
             reason,
         } => {
             let state = sink_app.state::<AppState>();
-            {
+            let (started_at, encounters) = {
                 let mut progress = state.progress.lock().unwrap();
                 progress.running = false;
                 progress.found = found;
+                progress.paused = paused;
                 progress.status = if found {
                     format!("Found {}! Macro stopped.", title_case(&target))
                 } else {
                     reason.clone()
                 };
-            }
+                (
+                    progress.started_at.unwrap_or(started),
+                    progress.encounters,
+                )
+            };
             *state.hunt.lock().unwrap() = None;
+
+            // Save the finished hunt to hunts.json (newest first).
+            let record = HuntRecord {
+                targets: record_targets.clone(),
+                started_at,
+                seconds: now_ms().saturating_sub(started_at) / 1000,
+                encounters,
+                found,
+                paused,
+                found_name: if found { title_case(&target) } else { String::new() },
+                reason: if found { String::new() } else { reason.clone() },
+            };
+            let mut hunts = load_hunts(&sink_app);
+            hunts.insert(0, record);
+            hunts.truncate(HUNTS_LIMIT);
+            save_hunts(&sink_app, &hunts);
+            let _ = sink_app.emit_to(APP_WEBVIEW, "hunts-changed", &hunts);
+
+            show_overlay(&sink_app, false);
             emit_state(&sink_app);
             if !found && reason != "Stopped." {
                 emit_log(&sink_app, reason);
@@ -554,21 +724,24 @@ fn start_hunt_internal(app: &AppHandle, name: &str) -> Result<(), String> {
         }
     };
 
-    let options = {
-        let s = app.state::<AppState>().settings.lock().unwrap().clone();
-        eleon_core::HuntOptions {
-            chime: s.chime,
-            chime_volume: s.chime_volume as f32 / 100.0,
-            walk_back: s.walk_back,
-            walk_back_seconds: s.walk_back_minutes as f32 * 60.0,
-            keep_awake: s.keep_awake,
-        }
+    let options = eleon_core::HuntOptions {
+        chime: settings.chime,
+        chime_volume: settings.chime_volume as f32 / 100.0,
+        walk_back: settings.walk_back,
+        walk_back_seconds: settings.walk_back_minutes as f32 * 60.0,
+        keep_awake: settings.keep_awake,
+        pause_unclear: settings.pause_unclear,
+        anti_afk: settings.anti_afk,
+        anti_afk_seconds: settings.anti_afk_minutes as f32 * 60.0,
     };
 
-    match eleon_core::start_with(&name, sink, options) {
+    match eleon_core::start_with(&combined, sink, options) {
         Ok(control) => {
-            let state = app.state::<AppState>();
-            *state.hunt.lock().unwrap() = Some(RunningHunt { control });
+            {
+                let state = app.state::<AppState>();
+                *state.hunt.lock().unwrap() = Some(RunningHunt { control });
+            }
+            show_overlay(app, true);
             Ok(())
         }
         Err(message) => {
@@ -577,6 +750,7 @@ fn start_hunt_internal(app: &AppHandle, name: &str) -> Result<(), String> {
             progress.running = false;
             progress.status = message.clone();
             drop(progress);
+            show_overlay(app, false);
             emit_state(app);
             Err(message)
         }
@@ -620,17 +794,16 @@ fn handle_hotkey_start(app: &AppHandle) {
         );
         return;
     }
-    let target = state.ready_target.lock().unwrap().clone();
-    match target {
-        Some(name) => {
-            if let Err(message) = start_hunt_internal(app, &name) {
-                emit_log(app, message);
-            }
-        }
-        None => emit_log(
+    let targets = state.ready_targets.lock().unwrap().clone();
+    if targets.is_empty() {
+        emit_log(
             app,
             format!("Select a catchable Eleon first, then press {start_label}."),
-        ),
+        );
+        return;
+    }
+    if let Err(message) = start_hunt_internal(app, &targets) {
+        emit_log(app, message);
     }
 }
 
@@ -671,13 +844,13 @@ fn get_state(state: State<AppState>) -> HuntState {
 }
 
 #[tauri::command]
-fn start_hunt(app: AppHandle, name: String) -> Result<(), String> {
+fn start_hunt(app: AppHandle, targets: Vec<String>) -> Result<(), String> {
     let state = app.state::<AppState>();
     let layout = *state.layout.lock().unwrap();
     if layout.view != View::Hunter {
         return Err("Open the Hunter page first.".to_string());
     }
-    start_hunt_internal(&app, &name)
+    start_hunt_internal(&app, &targets)
 }
 
 #[tauri::command]
@@ -686,12 +859,29 @@ fn stop_hunt(app: AppHandle) {
 }
 
 #[tauri::command]
-fn set_hunting_ready(app: AppHandle, state: State<AppState>, name: Option<String>) {
-    let cleaned = name
-        .map(|n| n.trim().chars().take(40).collect::<String>())
-        .filter(|n| !n.is_empty());
-    *state.ready_target.lock().unwrap() = cleaned;
+fn set_hunting_ready(app: AppHandle, state: State<AppState>, targets: Vec<String>) {
+    let mut cleaned: Vec<String> = Vec::new();
+    for raw in targets {
+        let name = raw.trim().chars().take(40).collect::<String>();
+        if !name.is_empty() && !cleaned.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
+            cleaned.push(name);
+        }
+    }
+    cleaned.truncate(8);
+    *state.ready_targets.lock().unwrap() = cleaned;
     emit_state(&app);
+}
+
+#[tauri::command]
+fn get_hunts(app: AppHandle) -> Vec<HuntRecord> {
+    load_hunts(&app)
+}
+
+#[tauri::command]
+fn clear_hunts(app: AppHandle) -> Vec<HuntRecord> {
+    save_hunts(&app, &[]);
+    let _ = app.emit_to(APP_WEBVIEW, "hunts-changed", Vec::<HuntRecord>::new());
+    Vec::new()
 }
 
 /// Switch the visible page (used by the sidebar and by the tray menu).
@@ -927,7 +1117,7 @@ pub fn run() {
         .manage(AppState {
             layout: Mutex::new(Layout::default()),
             settings: Mutex::new(settings::Settings::default()),
-            ready_target: Mutex::new(None),
+            ready_targets: Mutex::new(Vec::new()),
             progress: Mutex::new(HuntProgress::default()),
             hunt: Mutex::new(None),
             layout_tx: Mutex::new(None),
@@ -935,6 +1125,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_catalog,
             get_state,
+            get_hunts,
+            clear_hunts,
             start_hunt,
             stop_hunt,
             set_hunting_ready,
@@ -989,6 +1181,36 @@ pub fn run() {
                 LogicalSize::new(1.0, 1.0),
             )?;
             let _ = wiki.hide();
+
+            // Stats bar over the game. It starts hidden, never takes focus,
+            // has no frame or taskbar button, and lets clicks pass through.
+            match tauri::WebviewWindowBuilder::new(
+                app,
+                OVERLAY_WINDOW,
+                WebviewUrl::App("overlay.html".into()),
+            )
+            .title("Eleon Hunter Stats")
+            .inner_size(OVERLAY_WIDTH, OVERLAY_HEIGHT)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .closable(false)
+            .focused(false)
+            .visible(false)
+            .build()
+            {
+                Ok(overlay) => {
+                    let _ = overlay.set_ignore_cursor_events(true);
+                }
+                Err(err) => {
+                    eprintln!("Eleon Hunter: the stats overlay could not be created: {err}");
+                }
+            }
 
             // Load the saved settings and start on the page the user picked.
             let saved = settings::load(&settings_path(&handle));

@@ -17,11 +17,25 @@ const state = {
   rarityFilter: [],
   catchableOnly: false,
   settings: null,
-  selectedKey: null,
-  hunt: { running: false, armed: false, target: null, status: "Ready", encounters: 0, found: false },
+  selectedKeys: [],
+  hunt: {
+    running: false,
+    armed: false,
+    target: null,
+    targets: [],
+    status: "Ready",
+    encounters: 0,
+    found: false,
+    paused: false,
+    startedAt: null,
+  },
+  hunts: [],
   logs: [],
   error: "",
 };
+
+// How many Eleons can be picked as targets at the same time.
+const MAX_TARGETS = 4;
 
 const els = {};
 const unlisteners = [];
@@ -64,7 +78,7 @@ function applyKeybindLabels() {
   if (els.playKbd) els.playKbd.textContent = start;
   if (els.stopKbd) els.stopKbd.textContent = stop;
   if (els.hunterSub) {
-    els.hunterSub.textContent = `Pick an Eleon, stand in a grass patch, then press ${start} — or click Play.`;
+    els.hunterSub.textContent = `Pick up to ${MAX_TARGETS} Eleons, stand in a grass patch, then press ${start} — or click Play.`;
   }
   if (els.panelNote) {
     els.panelNote.textContent = `The game must be in the foreground while hunting. ${start} starts and ${stop} stops from anywhere.`;
@@ -137,9 +151,25 @@ function normalizeCatalog(raw) {
   };
 }
 
-function selectedEntry() {
-  if (!state.selectedKey) return null;
-  return state.catalog.eleons.find((e) => entryKey(e) === state.selectedKey) || null;
+function selectedEntries() {
+  return state.selectedKeys
+    .map((key) => state.catalog.eleons.find((e) => entryKey(e) === key && e.catchable === true))
+    .filter(Boolean);
+}
+
+function formatDuration(totalSeconds) {
+  const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+function formatRate(seconds, encounters) {
+  const minutes = (Number(seconds) || 0) / 60;
+  if (minutes < 0.5) return "";
+  return `${Math.round(((Number(encounters) || 0) / minutes) * 60)}/h`;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +307,7 @@ function buildHunterView() {
   const view = el("div", "hunter-view");
 
   const head = el("div", "page-head");
-  const headSub = el("p", "page-sub", "Pick an Eleon, stand in a grass patch, then press F6 — or click Play.");
+  const headSub = el("p", "page-sub", `Pick up to ${MAX_TARGETS} Eleons, stand in a grass patch, then press F6 — or click Play.`);
   head.append(el("h1", "page-title", "Hunter"), headSub);
 
   const grid = el("div", "hunter-grid");
@@ -353,6 +383,11 @@ function buildHunterView() {
   foundBanner.setAttribute("role", "status");
   foundBanner.innerHTML = `${icons.spark}<span>Found! Macro stopped. Go catch it!</span>`;
 
+  const pausedBanner = el("div", "paused-banner");
+  pausedBanner.hidden = true;
+  pausedBanner.setAttribute("role", "status");
+  pausedBanner.textContent = "Paused — check the game screen. Nothing was clicked.";
+
   const logWrap = el("div", "log-wrap");
   logWrap.append(el("div", "log-title", "Activity"));
   const logBox = el("div", "log-box");
@@ -360,20 +395,33 @@ function buildHunterView() {
   logBox.setAttribute("aria-live", "polite");
   logWrap.append(logBox);
 
+  // Past hunts: saved to hunts.json by the app when a hunt ends.
+  const histWrap = el("div", "hist-wrap");
+  const histHead = el("div", "hist-head");
+  const histClear = el("button", "ghost-btn tiny", "Clear");
+  histClear.type = "button";
+  histClear.title = "Delete all past hunts";
+  histClear.hidden = true;
+  histHead.append(el("div", "log-title", "Past hunts"), histClear);
+  const histList = el("div", "hist-list");
+  histWrap.append(histHead, histList);
+
   const panelNote = el(
     "p",
     "panel-note",
     "The game must be in the foreground while hunting. F6 starts and F7 stops from anywhere."
   );
   panel.append(
-    el("div", "panel-title", "Selected Eleon"),
+    el("div", "panel-title", `Targets (up to ${MAX_TARGETS})`),
     selectedInfo,
     controls,
     errorBox,
     statusRow,
     counter,
     foundBanner,
+    pausedBanner,
     logWrap,
+    histWrap,
     panelNote
   );
 
@@ -404,6 +452,9 @@ function buildHunterView() {
     statusText,
     encounterCount,
     foundBanner,
+    pausedBanner,
+    histClear,
+    histList,
     logBox,
   });
 
@@ -421,6 +472,15 @@ function buildHunterView() {
     input.focus();
   });
   playBtn.addEventListener("click", startHuntFromUi);
+  histClear.addEventListener("click", () => {
+    Promise.resolve()
+      .then(() => api.clearHunts())
+      .then(() => {
+        state.hunts = [];
+        renderHistory();
+      })
+      .catch((err) => addLog(`Could not clear the past hunts: ${errText(err)}`));
+  });
   stopBtn.addEventListener("click", () => {
     Promise.resolve()
       .then(() => api.stopHunt())
@@ -667,7 +727,7 @@ function buildSprite(entry, size) {
 
 function buildCard(entry) {
   const key = entryKey(entry);
-  const selected = !!state.selectedKey && key === state.selectedKey;
+  const selected = state.selectedKeys.includes(key);
   const catchable = entry.catchable === true;
 
   const card = el(
@@ -677,7 +737,7 @@ function buildCard(entry) {
   if (catchable) {
     card.type = "button";
     card.setAttribute("aria-pressed", selected ? "true" : "false");
-    card.addEventListener("click", () => selectEntry(entry));
+    card.addEventListener("click", () => toggleEntry(entry));
   } else {
     card.setAttribute("aria-disabled", "true");
     card.title = "This Eleon cannot be caught in the wild";
@@ -782,46 +842,65 @@ function renderSelected() {
   const box = els.selectedInfo;
   if (!box) return;
   box.replaceChildren();
-  const entry = selectedEntry();
-  if (!entry) {
-    box.append(el("div", "sel-empty", "No Eleon selected — pick a catchable one from the list."));
+  const entries = selectedEntries();
+  if (!entries.length) {
+    box.append(
+      el(
+        "div",
+        "sel-empty",
+        `No Eleon selected — pick up to ${MAX_TARGETS} catchable ones from the list. Click a selected card again to remove it.`
+      )
+    );
     return;
   }
 
-  const top = el("div", "sel-top");
-  top.append(buildSprite(entry, 92));
+  const list = el("div", "sel-list");
+  for (const entry of entries) {
+    const item = el("div", "sel-item");
+    item.append(buildSprite(entry, 56));
 
-  const meta = el("div", "sel-meta");
-  const name = el("div", "sel-name", entry.name);
-  name.title = entry.name;
-  meta.append(name);
+    const meta = el("div", "sel-meta");
+    const top = el("div", "sel-item-top");
+    const name = el("span", "sel-name", entry.name);
+    name.title = entry.name;
+    top.append(name);
+    if (entry.number !== null) top.append(el("span", "card-num", `#${entry.number}`));
+    if (entry.rarity) top.append(rarityPill(entry.rarity));
+    meta.append(top);
 
-  const row = el("div", "sel-row");
-  if (entry.number !== null) row.append(el("span", "card-num", `#${entry.number}`));
-  if (entry.rarity) row.append(rarityPill(entry.rarity));
-  if (row.childElementCount) meta.append(row);
+    if (entry.types.length) {
+      const tw = el("div", "card-types");
+      for (const t of entry.types) tw.append(typeBadge(t));
+      meta.append(tw);
+    }
+    if (entry.location) {
+      const loc = el("div", "sel-loc-text", entry.location);
+      loc.title = entry.location;
+      meta.append(loc);
+    }
+    if (entry.fromWiki) meta.append(el("div", "from-wiki", "From the Wiki page"));
+    item.append(meta);
 
-  if (entry.types.length) {
-    const tw = el("div", "card-types");
-    for (const t of entry.types) tw.append(typeBadge(t));
-    meta.append(tw);
+    const remove = el("button", "sel-remove");
+    remove.type = "button";
+    remove.title = `Remove ${entry.name}`;
+    remove.setAttribute("aria-label", `Remove ${entry.name} from the targets`);
+    remove.innerHTML = icons.x;
+    remove.addEventListener("click", () => toggleEntry(entry));
+    item.append(remove);
+    list.append(item);
   }
-  top.append(meta);
-  box.append(top);
-
-  if (entry.location) {
-    const loc = el("div", "sel-loc");
-    loc.append(iconSpan("pin", "pin-ico"), el("span", "sel-loc-text", entry.location));
-    box.append(loc);
+  box.append(list);
+  if (entries.length > 1) {
+    box.append(el("div", "sel-hint", `${entries.length} of ${MAX_TARGETS} targets. The hunt stops for any of them.`));
   }
-  if (entry.fromWiki) box.append(el("div", "from-wiki", "From the Wiki page"));
 }
 
 function renderControls() {
   if (!els.playBtn) return;
   const s = state.hunt || {};
-  const entry = selectedEntry();
-  els.playBtn.disabled = !entry || !!s.running;
+  const entries = selectedEntries();
+  els.playBtn.disabled = !entries.length || !!s.running;
   els.stopBtn.disabled = !s.running;
 
   els.encounterCount.textContent = String(Number.isFinite(s.encounters) ? s.encounters : 0);
@@ -829,34 +908,105 @@ function renderControls() {
 
   let dot = "idle";
   if (s.found) dot = "found";
+  else if (s.paused && !s.running) dot = "paused";
   else if (s.running) dot = "hunting";
-  else if (s.status && /couldn|never|fail|error|could not|problem|pick/i.test(s.status)) dot = "error";
+  else if (s.status && /couldn|never|fail|error|could not|problem|pick|not sure/i.test(s.status)) dot = "error";
   els.statusDot.className = `status-dot ${dot}`;
   els.statusText.className = `status-text ${dot}`;
 
   els.foundBanner.hidden = !s.found;
+  if (els.pausedBanner) els.pausedBanner.hidden = !(s.paused && !s.running);
   els.errorBox.hidden = !state.error;
   els.errorBox.textContent = state.error || "";
 }
 
 // ---------------------------------------------------------------------------
+// Past hunts
+// ---------------------------------------------------------------------------
+function renderHistory() {
+  const list = els.histList;
+  if (!list) return;
+  list.replaceChildren();
+  const hunts = Array.isArray(state.hunts) ? state.hunts : [];
+  if (els.histClear) els.histClear.hidden = hunts.length === 0;
+  if (!hunts.length) {
+    list.append(el("div", "hist-empty", "No past hunts yet. Each hunt is saved here with its time and encounters."));
+    return;
+  }
+  for (const h of hunts.slice(0, 20)) {
+    const row = el("div", "hist-row");
+    const top = el("div", "hist-top");
+    const names = Array.isArray(h.targets) && h.targets.length ? h.targets.join(", ") : "—";
+    const namesEl = el("span", "hist-names", names);
+    namesEl.title = names;
+    top.append(namesEl);
+    const kind = h.found ? "found" : h.paused ? "paused" : "stopped";
+    const tag = h.found ? `Found ${h.foundName || ""}`.trim() : h.paused ? "Paused" : "Stopped";
+    top.append(el("span", `hist-tag ${kind}`, tag));
+    row.append(top);
+
+    const parts = [];
+    if (h.startedAt) {
+      const d = new Date(Number(h.startedAt));
+      if (!Number.isNaN(d.getTime())) {
+        parts.push(d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+      }
+    }
+    parts.push(formatDuration(h.seconds));
+    parts.push(`${Number(h.encounters) || 0} enc`);
+    const rate = formatRate(h.seconds, h.encounters);
+    if (rate) parts.push(rate);
+    row.append(el("div", "hist-meta", parts.join(" · ")));
+    if (h.paused && h.reason) {
+      const why = el("div", "hist-why", h.reason);
+      why.title = h.reason;
+      row.append(why);
+    }
+    list.append(row);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
-function selectEntry(entry) {
-  if (!entry || entry.catchable !== true) return;
-  state.selectedKey = entryKey(entry);
-  state.error = "";
+function afterSelectionChange() {
   renderResults();
   renderSelected();
   renderControls();
+  const names = selectedEntries().map((e) => e.name);
   Promise.resolve()
-    .then(() => api.setHuntingReady(entry.name))
-    .catch((err) => addLog(`Could not set the target: ${errText(err)}`));
+    .then(() => api.setHuntingReady(names))
+    .catch((err) => addLog(`Could not set the targets: ${errText(err)}`));
+}
+
+// Click on a card: add it to the targets, or take it out again.
+function toggleEntry(entry) {
+  if (!entry || entry.catchable !== true) return;
+  const key = entryKey(entry);
+  const i = state.selectedKeys.indexOf(key);
+  if (i >= 0) {
+    state.selectedKeys.splice(i, 1);
+  } else {
+    if (state.selectedKeys.length >= MAX_TARGETS) {
+      addLog(`You can pick up to ${MAX_TARGETS} targets at a time. Remove one first (press × in the Targets list).`);
+      return;
+    }
+    state.selectedKeys.push(key);
+  }
+  state.error = "";
+  afterSelectionChange();
+}
+
+// Replace the selection with exactly these entries (used by the Wiki button).
+function setSelection(entries) {
+  state.selectedKeys = (entries || []).filter((e) => e && e.catchable === true).map(entryKey);
+  state.error = "";
+  afterSelectionChange();
 }
 
 async function startHuntFromUi() {
-  const entry = selectedEntry();
-  if (!entry) {
+  const entries = selectedEntries();
+  if (!entries.length) {
     state.error = "Pick a catchable Eleon first.";
     renderControls();
     return;
@@ -864,16 +1014,20 @@ async function startHuntFromUi() {
   if (state.hunt.running) return;
   state.error = "";
   renderControls();
+  const names = entries.map((e) => e.name);
   try {
-    await api.startHunt(entry.name);
+    await api.startHunt(names);
     state.hunt = {
       ...state.hunt,
       running: true,
       armed: true,
       found: false,
-      target: entry.name,
+      paused: false,
+      target: names[0],
+      targets: names,
       status: "Hunting...",
       encounters: 0,
+      startedAt: Date.now(),
     };
     renderControls();
   } catch (err) {
@@ -925,7 +1079,7 @@ function onHuntRequest(payload) {
   if (els.clearSearch) els.clearSearch.hidden = true;
 
   renderTypeChips();
-  selectEntry(entry);
+  setSelection([entry]);
   applyView("hunter", false);
   addLog(`Wiki sent ${entry.name} to the Hunter.`);
   addLog(`Ready to hunt ${entry.name}. Stand in the grass, then press ${keyNames().start}.`);
@@ -991,6 +1145,10 @@ async function init() {
   await subscribe("hunt-state", onHuntState);
   await subscribe("hunt-log", onHuntLog);
   await subscribe("hunt-request", onHuntRequest);
+  await subscribe("hunts-changed", (payload) => {
+    state.hunts = Array.isArray(payload) ? payload : [];
+    renderHistory();
+  });
   await subscribe("settings-changed", (payload) => {
     if (settingsPage) settingsPage.onExternalChange(payload);
   });
@@ -1025,22 +1183,38 @@ async function init() {
   const startView = initial && (initial.view === "wiki" || initial.view === "hunter") ? initial.view : "hunter";
   applyView(startView, false);
 
-  // If the backend already has a target armed (for example after a page refresh), select it.
-  if (!state.selectedKey && state.hunt.target) {
-    const targetKey = String(state.hunt.target).trim().toLowerCase();
-    const match = state.catalog.eleons.find((e) => entryKey(e) === targetKey && e.catchable === true);
-    if (match) {
-      state.selectedKey = entryKey(match);
+  // If the backend already has targets armed (for example after a page refresh), select them.
+  const wanted =
+    Array.isArray(state.hunt.targets) && state.hunt.targets.length
+      ? state.hunt.targets
+      : state.hunt.target
+        ? [state.hunt.target]
+        : [];
+  if (!state.selectedKeys.length && wanted.length) {
+    const matches = wanted
+      .map((n) => state.catalog.eleons.find((e) => entryKey(e) === String(n).trim().toLowerCase() && e.catchable === true))
+      .filter(Boolean);
+    if (matches.length) {
+      state.selectedKeys = matches.map(entryKey);
       Promise.resolve()
-        .then(() => api.setHuntingReady(match.name))
+        .then(() => api.setHuntingReady(matches.map((e) => e.name)))
         .catch(() => {});
     }
+  }
+
+  // Past hunts (saved by the app in hunts.json).
+  try {
+    const hunts = await api.getHunts();
+    state.hunts = Array.isArray(hunts) ? hunts : [];
+  } catch (err) {
+    state.hunts = [];
   }
 
   renderTypeChips();
   renderResults();
   renderSelected();
   renderControls();
+  renderHistory();
 }
 
 init().catch((err) => {

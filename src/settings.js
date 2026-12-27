@@ -15,7 +15,20 @@ export const DEFAULT_SETTINGS = {
   walkBack: true,
   walkBackMinutes: 5,
   keepAwake: true,
+  pauseUnclear: true,
+  antiAfk: true,
+  antiAfkMinutes: 5,
+  rarityTargets: [],
+  overlay: true,
 };
+
+// Rarities that can be picked as "stop at any Eleon of this rarity".
+const RARITY_TARGETS = [
+  { id: "common", label: "Common", color: "#94a3b8" },
+  { id: "rare", label: "Rare", color: "#60a5fa" },
+  { id: "legendary", label: "Legendary", color: "#fbbf24" },
+  { id: "mythical", label: "Mythical", color: "#e879f9" },
+];
 
 // Windows virtual-key codes that cannot be used as a hunt key: mouse buttons,
 // Shift/Ctrl/Alt, CapsLock, Esc (cancels the capture), Windows keys, F11
@@ -69,6 +82,13 @@ function normalize(raw) {
     walkBack: s.walkBack !== false,
     walkBackMinutes: clamp(Math.round(num(s.walkBackMinutes, d.walkBackMinutes)), 1, 30),
     keepAwake: s.keepAwake !== false,
+    pauseUnclear: s.pauseUnclear !== false,
+    antiAfk: s.antiAfk !== false,
+    antiAfkMinutes: clamp(Math.round(num(s.antiAfkMinutes, d.antiAfkMinutes)), 1, 15),
+    rarityTargets: Array.isArray(s.rarityTargets)
+      ? [...new Set(s.rarityTargets.map((r) => String(r).toLowerCase()).filter((r) => RARITY_TARGETS.some((x) => x.id === r)))]
+      : [],
+    overlay: s.overlay !== false,
   };
 }
 
@@ -229,6 +249,35 @@ export function createSettingsPage({ container, onChange }) {
     return node;
   }
 
+  // "Stop at any Eleon of this rarity": a row of on/off chips.
+  function rarityRow() {
+    const { node, control } = row(
+      "Also stop for these rarities",
+      "Any wild Eleon with a chosen rarity stops the hunt too, together with your picked Eleons. Only the ones in your data file count."
+    );
+    const box = el("div", "rarity-targets");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Stop at any Eleon of these rarities");
+    for (const r of RARITY_TARGETS) {
+      const on = current.rarityTargets.includes(r.id);
+      const chip = el("button", "rarity-target" + (on ? " on" : ""), r.label);
+      chip.type = "button";
+      chip.style.setProperty("--rt", r.color);
+      chip.setAttribute("aria-pressed", on ? "true" : "false");
+      chip.dataset.setting = `rarity:${r.id}`;
+      chip.addEventListener("click", () => {
+        const list = [...current.rarityTargets];
+        const i = list.indexOf(r.id);
+        if (i >= 0) list.splice(i, 1);
+        else list.push(r.id);
+        patch({ rarityTargets: list });
+      });
+      box.append(chip);
+    }
+    control.append(box);
+    return node;
+  }
+
   function segmentRow(field, label, hint, options) {
     const { node, control } = row(label, hint);
     const seg = el("div", "segmented");
@@ -385,7 +434,29 @@ export function createSettingsPage({ container, onChange }) {
         suffix: "minutes",
         disabled: !current.walkBack,
       }),
-      toggleRow("keepAwake", "Keep the screen awake while hunting", "Stops Windows from turning off the screen or sleeping during a hunt.")
+      toggleRow("keepAwake", "Keep the screen awake while hunting", "Stops Windows from turning off the screen or sleeping during a hunt."),
+      toggleRow(
+        "pauseUnclear",
+        "Pause when not sure what it found",
+        "If the name in the battle box reads unclear or looks close to a target, the macro stops with a warning sound and leaves the box open. It does not click Run away or Yes."
+      ),
+      toggleRow(
+        "antiAfk",
+        "Anti-AFK Jump",
+        "Presses the Space key (Jump) when you give no keyboard or mouse input for a while, so Roblox does not kick you from the server. Any input from you resets the wait."
+      ),
+      numberRow("antiAfkMinutes", "Anti-AFK every", "Minutes without input from you before the Jump press.", {
+        min: 1,
+        max: 15,
+        suffix: "minutes",
+        disabled: !current.antiAfk,
+      }),
+      rarityRow(),
+      toggleRow(
+        "overlay",
+        "Stats overlay while hunting",
+        "A small always-on-top bar at the top centre of the screen shows time, encounters, encounters per hour and your targets. It passes mouse clicks through to the game."
+      )
     );
     grid.append(hunt);
 

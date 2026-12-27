@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Eleon Hunter Stats</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+      }
+      body {
+        color: #eef0ff;
+        font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .ov {
+        box-sizing: border-box;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 16px;
+        background: rgba(12, 13, 24, 0.84);
+        border: 1px solid rgba(150, 132, 255, 0.62);
+        border-radius: 14px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+        white-space: nowrap;
+      }
+      .ov.hunting {
+        border-color: rgba(74, 222, 128, 0.72);
+      }
+      .ov.paused {
+        border-color: rgba(251, 146, 60, 0.9);
+      }
+      .ov.found {
+        border-color: rgba(74, 222, 128, 0.95);
+        background: rgba(9, 34, 22, 0.9);
+      }
+      .clock {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 92px;
+      }
+      .clock-time {
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        font-variant-numeric: tabular-nums;
+        color: #ffffff;
+      }
+      .clock-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        color: #9ca3c7;
+      }
+      .sep {
+        width: 1px;
+        height: 26px;
+        background: rgba(148, 163, 184, 0.28);
+        flex: none;
+      }
+      .stat {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.1;
+        min-width: 68px;
+      }
+      .stat-value {
+        font-size: 16px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #ffffff;
+      }
+      .stat-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #9ca3c7;
+        margin-top: 2px;
+      }
+      .state {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 3px 8px;
+        border-radius: 999px;
+        flex: none;
+      }
+      .state.hunting {
+        color: #86efac;
+        background: rgba(34, 197, 94, 0.16);
+      }
+      .state.paused {
+        color: #fdba74;
+        background: rgba(251, 146, 60, 0.18);
+      }
+      .state.found {
+        color: #86efac;
+        background: rgba(34, 197, 94, 0.25);
+      }
+      .state.idle {
+        color: #cbd5e1;
+        background: rgba(148, 163, 184, 0.16);
+      }
+      .targets {
+        margin-left: auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 12px;
+        color: #c7cbe6;
+      }
+      .targets b {
+        color: #ffffff;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ov" class="ov idle">
+      <div class="clock">
+        <span class="clock-time" id="ovTime">0:00</span>
+        <span class="clock-label">time</span>
+      </div>
+      <span class="sep"></span>
+      <div class="stat">
+        <span class="stat-value" id="ovEnc">0</span>
+        <span class="stat-label">encounters</span>
+      </div>
+      <div class="stat">
+        <span class="stat-value" id="ovRate">0/h</span>
+        <span class="stat-label">per hour</span>
+      </div>
+      <span class="state idle" id="ovState">Idle</span>
+      <div class="targets" id="ovTargets"></div>
+    </div>
+    <script type="module" src="/src/overlay.js"></script>
+  </body>
+</html>

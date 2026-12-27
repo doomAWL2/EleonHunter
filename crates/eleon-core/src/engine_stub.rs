@@ -7,6 +7,7 @@ pub enum HuntEvent {
     Encounters(u32),
     Finished {
         found: bool,
+        paused: bool,
         target: String,
         reason: String,
     },
@@ -25,6 +26,12 @@ pub struct HuntOptions {
     pub walk_back_seconds: f32,
     /// Keep the screen and PC awake while hunting.
     pub keep_awake: bool,
+    /// Stop with a warning noise when the name read from the box is unclear.
+    pub pause_unclear: bool,
+    /// Press Space (Jump) when the user gives no input for a while.
+    pub anti_afk: bool,
+    /// Seconds without user input before the anti-AFK Jump press.
+    pub anti_afk_seconds: f32,
 }
 
 impl Default for HuntOptions {
@@ -35,6 +42,9 @@ impl Default for HuntOptions {
             walk_back: true,
             walk_back_seconds: 300.0,
             keep_awake: true,
+            pause_unclear: true,
+            anti_afk: true,
+            anti_afk_seconds: 300.0,
         }
     }
 }
@@ -49,11 +59,11 @@ pub fn start(
     target: &str,
     sink: impl Fn(HuntEvent) + Send + Sync + 'static,
 ) -> Result<HuntControl, String> {
-    start_with(target, sink, HuntOptions::default())
+    start_with(&[target.to_string()], sink, HuntOptions::default())
 }
 
 pub fn start_with(
-    _target: &str,
+    _targets: &[String],
     sink: impl Fn(HuntEvent) + Send + Sync + 'static,
     _options: HuntOptions,
 ) -> Result<HuntControl, String> {
@@ -61,6 +71,7 @@ pub fn start_with(
     sink(HuntEvent::Log(message.clone()));
     sink(HuntEvent::Finished {
         found: false,
+        paused: false,
         target: String::new(),
         reason: message.clone(),
     });
