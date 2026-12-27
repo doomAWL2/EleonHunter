@@ -1688,6 +1688,22 @@ body[data-view="settings"] .wiki-view {
   color: #8b91b3;
   overflow-wrap: anywhere;
 }
+.settings-reset {
+  margin-top: 10px;
+}
+
+/* Wiki controls in the top bar, shown only on the Wiki page. */
+.wiki-tools {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin-right: 4px;
+  padding-right: 6px;
+  border-right: 1px solid var(--line);
+}
+body[data-view="wiki"] .wiki-tools {
+  display: flex;
+}
 
 @media (max-width: 720px) {
   .settings-view {

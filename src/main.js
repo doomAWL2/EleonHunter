@@ -207,6 +207,32 @@ function setupChrome() {
   els.content = document.getElementById("content");
   els.navItems = [...document.querySelectorAll(".nav-item")];
 
+  // Wiki controls. The live page covers the content area in the app, so its
+  // Back, Reload and Open-in-browser buttons sit in the top bar.
+  const topbarRight = document.querySelector(".topbar-right");
+  if (topbarRight) {
+    const tools = el("div", "wiki-tools");
+    const toolButton = (icon, label, action) => {
+      const b = el("button", "icon-btn small wiki-tool");
+      b.type = "button";
+      b.innerHTML = icons[icon] || "";
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", () => {
+        Promise.resolve()
+          .then(() => api.wikiAction(action))
+          .catch((err) => addLog(`Wiki: ${errText(err)}`));
+      });
+      return b;
+    };
+    tools.append(
+      toolButton("arrowLeft", "Back", "back"),
+      toolButton("refresh", "Reload the wiki page", "reload"),
+      toolButton("external", "Open the wiki in your browser", "open")
+    );
+    topbarRight.prepend(tools);
+  }
+
   els.sidebarToggle.addEventListener("click", () => setSidebar(!state.sidebarOpen));
   els.sidebarClose.addEventListener("click", () => setSidebar(false));
   els.fullscreenBtn.addEventListener("click", toggleFullscreen);
@@ -227,6 +253,17 @@ function setupChrome() {
     if (e.key === "F11") {
       e.preventDefault();
       toggleFullscreen();
+      return;
+    }
+    // Ctrl+1 / 2 / 3 jump to Hunter, Wiki and Settings. Not while a keybind
+    // is being recorded or while the update dialog is open.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      const target = e.key === "1" ? "hunter" : e.key === "2" ? "wiki" : e.key === "3" ? "settings" : null;
+      if (!target) return;
+      const modal = document.getElementById("updateModal");
+      if ((modal && !modal.hidden) || document.querySelector(".keybind-btn.capturing")) return;
+      e.preventDefault();
+      applyView(target, true);
     }
   });
 
@@ -281,6 +318,11 @@ function applyView(view, notify = true) {
   if (view !== "settings" && settingsPage) settingsPage.cancel();
   state.view = view;
   renderView();
+  // Show the settings file's values every time the Settings page opens, so
+  // the page can never show an old value.
+  if (view === "settings" && settingsPage) {
+    Promise.resolve(settingsPage.load()).catch((err) => addLog(`Could not load settings: ${errText(err)}`));
+  }
   if (notify) {
     Promise.resolve()
       .then(() => api.setView(view))
@@ -1043,6 +1085,12 @@ async function startHuntFromUi() {
 function onHuntState(payload) {
   if (!payload || typeof payload !== "object") return;
   state.hunt = { ...state.hunt, ...payload };
+  // The backend owns which page is shown (tray menu, Wiki button, start
+  // page). Keep the sidebar in step with it.
+  const backendView = payload.view;
+  if ((backendView === "wiki" || backendView === "hunter" || backendView === "settings") && backendView !== state.view) {
+    applyView(backendView, false);
+  }
   renderControls();
 }
 
@@ -1149,6 +1197,14 @@ async function init() {
     /* older backend without getSettingsInfo */
   }
   applyKeybindLabels();
+  try {
+    const s = settingsPage.get();
+    addLog(
+      `Settings: start on ${s.startPage === "wiki" ? "Wiki" : "Hunter"}, close to tray ${s.closeToTray ? "on" : "off"}, minimize to tray ${s.minimizeToTray ? "on" : "off"}.`
+    );
+  } catch (err) {
+    /* only a log line */
+  }
 
   // Subscribe before reading state so no event is missed.
   await subscribe("hunt-state", onHuntState);
@@ -1188,8 +1244,11 @@ async function init() {
     /* Older or mock backends may not provide state; ignore. */
   }
 
-  // Open the page the backend starts on (Hunter, or Wiki if picked in Settings).
-  const startView = initial && (initial.view === "wiki" || initial.view === "hunter") ? initial.view : "hunter";
+  // Open the page the backend starts on (Hunter, or Wiki if picked in
+  // Settings). If the first state read gave no view, use the saved start page.
+  let startView =
+    initial && (initial.view === "wiki" || initial.view === "hunter" || initial.view === "settings") ? initial.view : null;
+  if (!startView) startView = state.settings && state.settings.startPage === "wiki" ? "wiki" : "hunter";
   applyView(startView, false);
 
   // If the backend already has targets armed (for example after a page refresh), select them.

@@ -23,21 +23,33 @@ catch macro in one window.
   `hunts.json` and listed under **Past hunts** on the Hunter page.
 - **One window** — sidebar with Wiki, Hunter and Settings, a close button for
   the sidebar, fullscreen (F11 or the top bar button), resizable, no
-  File/View/Help menu bar.
+  File/View/Help menu bar. **Ctrl+1 / Ctrl+2 / Ctrl+3** jump to Hunter, Wiki
+  and Settings. The sidebar always shows the page that is really open, also
+  when the tray menu or the start page changed it. The window title and the
+  tray tooltip show the live hunt state (for example *Hunting Swordvereign
+  (12 encounters)* or *Found Swordvereign!*), so you can see it from the
+  taskbar while the wiki page is open.
+- **Wiki page controls** — on the Wiki page the top bar shows **Back**,
+  **Reload** and **Open in browser** buttons for the live wiki page.
 - **Keybinds** — F6 starts and F7 stops by default. Change them in **Settings**:
   click Change, press the new key (for example Numpad 3 or Page Down), then
   press **Confirm** or **Cancel**. The new keys show in the top bar, the
   Hunter buttons and the notes, and they are saved in `settings.ini`, so they
   stay through updates.
 - **Tray icon** — the minimize button and the X button hide the window to the
-  tray (both can be turned off in Settings). Right-click the tray icon for
-  **Wiki**, **Hunter**, **Settings**, **Edit Eleon data** and **Exit**;
-  left-click opens the window.
+  tray (both can be turned off in Settings). With **close to tray** off, the X
+  button quits the app completely, tray icon and stats bar included. With
+  **minimize to tray** off, the minimize button works like any normal window.
+  Right-click the tray icon for **Wiki**, **Hunter**, **Settings**, **Edit
+  Eleon data** and **Exit**; left-click opens the window.
 - **Settings page** — keybinds, tray behavior, the start page, the chime and its
   volume, walk-back on/off and minutes, keep the screen awake while hunting,
   pause when not sure what it found, anti-AFK Jump on/off and minutes, **also
   stop for these rarities** (Common, Rare, Legendary, Mythical), the stats
   overlay on/off, and the update check on start. Every change saves by itself.
+  The page reads the settings file again every time it opens, shows
+  `· saved HH:MM:SS` next to the file path, and **Reset to defaults** puts
+  every setting back.
 - **Chime** — when the target Eleon shows up, the hunter plays a chime and
   stops by itself.
 - **Built-in updater** — **Check for updates** in the sidebar (or the green
@@ -172,6 +184,8 @@ Eleon Hunter has its own updater; you do not need to download anything again.
 - The setup installs the normal (current-user) version to
   `%LOCALAPPDATA%\Eleon Hunter`, so no administrator prompt appears. If you
   run the portable exe, the update switches you to that installed copy.
+- The dialog opens over every page, the Wiki page included: the live wiki
+  page steps aside while the dialog is open and comes back when it closes.
 - If the download fails (no internet, GitHub down), the dialog says why and
   you can press **Try again**. The old version keeps working.
 
@@ -204,11 +218,15 @@ chime=true
 chime_volume=70
 ```
 
-The Settings page shows this path at the top, and the Activity log shows it
-when the app starts. Each save is written straight to the file and read back,
-so a blocked write shows an error in red with the path instead of silently
-failing. The last good file is kept as `settings.bak.ini`. Missing or mistyped
-lines fall back to the default value. Delete the file to go back to the
+The Settings page shows this path and the file's save time at the top, and
+the Activity log shows the path and a one-line summary (start page, close to
+tray, minimize to tray) when the app starts. Each save is written straight to
+the file, read back, and compared with what the page asked for: if the write
+is blocked or the file does not keep the change, the page shows an error in
+red and switches back to what the file really has. A save that takes longer
+than 8 seconds also shows an error instead of hanging. The last good file is
+kept as `settings.bak.ini`. Missing or mistyped lines fall back to the default
+value. Delete the file, or press **Reset to defaults**, to go back to the
 defaults. The tray menu's **Edit Eleon data** opens the same folder. You can
 read or change the settings there by hand while the app is closed.
 

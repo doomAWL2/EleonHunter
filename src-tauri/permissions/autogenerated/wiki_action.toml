@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wiki-action"
+description = "Enables the wiki_action command without any pre-configured scope."
+commands.allow = ["wiki_action"]
+
+[[permission]]
+identifier = "deny-wiki-action"
+description = "Denies the wiki_action command without any pre-configured scope."
+commands.deny = ["wiki_action"]

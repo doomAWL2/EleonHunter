@@ -15,6 +15,8 @@ fn main() {
                 "set_sidebar",
                 "toggle_fullscreen",
                 "open_external",
+                "set_modal",
+                "wiki_action",
                 "open_data_folder",
                 "request_hunt",
                 "get_settings",

@@ -62,6 +62,9 @@ enum View {
 struct Layout {
     view: View,
     sidebar_open: bool,
+    /// True while a dialog in the app page (the update window) is open. The
+    /// live wiki page is put aside then, because it would cover the dialog.
+    modal: bool,
 }
 
 impl Default for Layout {
@@ -69,6 +72,7 @@ impl Default for Layout {
         Layout {
             view: View::Hunter,
             sidebar_open: true,
+            modal: false,
         }
     }
 }
@@ -310,15 +314,18 @@ fn apply_layout(app: &AppHandle) {
         let _ = app_view.set_size(LogicalSize::new(width.max(1.0), height.max(1.0)));
     }
     if let Some(wiki) = app.get_webview(WIKI_WEBVIEW) {
-        match layout.view {
-            View::Wiki => {
-                let _ = wiki.set_position(LogicalPosition::new(left, TOPBAR_HEIGHT));
-                let _ = wiki.set_size(LogicalSize::new(content_width, content_height));
+        if layout.view == View::Wiki {
+            let _ = wiki.set_position(LogicalPosition::new(left, TOPBAR_HEIGHT));
+            let _ = wiki.set_size(LogicalSize::new(content_width, content_height));
+            // The update window and other dialogs live in the app page, so
+            // the wiki page steps aside while a dialog is open.
+            if layout.modal {
+                let _ = wiki.hide();
+            } else {
                 let _ = wiki.show();
             }
-            View::Hunter | View::Settings => {
-                let _ = wiki.hide();
-            }
+        } else {
+            let _ = wiki.hide();
         }
     }
 }
@@ -571,9 +578,40 @@ fn save_hunts(app: &AppHandle, hunts: &[HuntRecord]) {
     }
 }
 
+/// A short line about the hunt for the window title and the tray tooltip.
+fn state_title(snapshot: &HuntState) -> String {
+    let line = if snapshot.running {
+        match snapshot.target.as_deref().filter(|t| !t.is_empty()) {
+            Some(target) => format!(
+                "Eleon Hunter — Hunting {} ({} encounters)",
+                title_case(target),
+                snapshot.encounters
+            ),
+            None => "Eleon Hunter — Hunting".to_string(),
+        }
+    } else if snapshot.found {
+        match snapshot.target.as_deref().filter(|t| !t.is_empty()) {
+            Some(target) => format!("Eleon Hunter — Found {}!", title_case(target)),
+            None => "Eleon Hunter — Found your target!".to_string(),
+        }
+    } else if snapshot.paused {
+        "Eleon Hunter — Paused, check the game screen".to_string()
+    } else {
+        "Eleon Hunter".to_string()
+    };
+    line.chars().take(100).collect()
+}
+
 fn emit_state(app: &AppHandle) {
     let state = app.state::<AppState>();
     let snapshot = state.snapshot();
+    let title = state_title(&snapshot);
+    if let Some(window) = app.get_window(MAIN_WINDOW) {
+        let _ = window.set_title(&title);
+    }
+    if let Some(tray) = app.tray_by_id("tray") {
+        let _ = tray.set_tooltip(Some(&title));
+    }
     let _ = app.emit_to(APP_WEBVIEW, "hunt-state", snapshot.clone());
     let _ = app.emit_to(OVERLAY_WINDOW, "hunt-state", snapshot);
 }
@@ -706,6 +744,9 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
                 } else {
                     reason.clone()
                 };
+                if found {
+                    progress.target = Some(target.clone());
+                }
                 (
                     progress.started_at.unwrap_or(started),
                     progress.encounters,
@@ -949,6 +990,35 @@ fn open_external(url: String) {
     open_url_in_browser(&url);
 }
 
+/// Put the live wiki page aside while a dialog (the update window) is open in
+/// the app page, and bring it back when the dialog closes.
+#[tauri::command]
+fn set_modal(app: AppHandle, state: State<AppState>, open: bool) {
+    state.layout.lock().unwrap().modal = open;
+    request_layout(&app);
+}
+
+/// Small controls for the Wiki page: go back, reload the page, or open it in
+/// the normal browser.
+#[tauri::command]
+fn wiki_action(app: AppHandle, action: String) -> Result<(), String> {
+    match action.as_str() {
+        "back" => {
+            if let Some(wiki) = app.get_webview(WIKI_WEBVIEW) {
+                let _ = wiki.eval("history.back()");
+            }
+        }
+        "reload" => {
+            if let Some(wiki) = app.get_webview(WIKI_WEBVIEW) {
+                let _ = wiki.eval("location.reload()");
+            }
+        }
+        "open" => open_url_in_browser(WIKI_URL),
+        _ => return Err("Unknown wiki action.".to_string()),
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn open_data_folder(app: AppHandle) -> Result<(), String> {
     ensure_data_file(&app)?;
@@ -1023,10 +1093,12 @@ fn legacy_settings_path(app: &AppHandle) -> PathBuf {
 
 #[derive(Clone, Serialize)]
 struct SettingsInfo {
-    /// Where `settings.json` lives on this PC.
+    /// Where `settings.ini` lives on this PC.
     path: String,
     /// True when the file exists on disk now.
     exists: bool,
+    /// When the file was last written (Unix time in milliseconds).
+    modified_ms: Option<u64>,
     /// Set when the file could not be read at startup.
     problem: Option<String>,
 }
@@ -1039,17 +1111,25 @@ fn get_settings(state: State<AppState>) -> settings::Settings {
 #[tauri::command]
 fn get_settings_info(app: AppHandle, state: State<AppState>) -> SettingsInfo {
     let path = settings_path(&app);
+    let modified_ms = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
     SettingsInfo {
-        exists: path.exists(),
+        exists: modified_ms.is_some(),
         path: path.display().to_string(),
+        modified_ms,
         problem: state.settings_problem.lock().unwrap().clone(),
     }
 }
 
+/// Save the settings to `settings.ini` and return what the file says after
+/// the write. It runs off the UI thread so the window never waits on the disk.
 #[tauri::command]
-fn save_settings(
+async fn save_settings(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     settings: settings::Settings,
 ) -> Result<settings::Settings, String> {
     let clean = settings::sanitize(settings)?;
@@ -1060,6 +1140,7 @@ fn save_settings(
     *state.settings.lock().unwrap() = stored.clone();
     *state.settings_problem.lock().unwrap() = None;
     let _ = app.emit_to(APP_WEBVIEW, "settings-changed", stored.clone());
+    emit_state(&app);
     Ok(stored)
 }
 
@@ -1267,6 +1348,8 @@ pub fn run() {
             set_sidebar,
             toggle_fullscreen,
             open_external,
+            set_modal,
+            wiki_action,
             open_data_folder,
             request_hunt,
             get_settings,
@@ -1361,6 +1444,7 @@ pub fn run() {
                 *state.layout.lock().unwrap() = Layout {
                     view: start_view,
                     sidebar_open: true,
+                    modal: false,
                 };
             }
 
@@ -1374,10 +1458,23 @@ pub fn run() {
             start_layout_thread(handle.clone());
             start_hotkey_thread(handle.clone());
             request_layout(&handle);
+            emit_state(&handle);
+            // Tell the page once more which view the app really shows, in
+            // case the first state read arrived before the page was listening.
+            let sync_handle = handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                let view = sync_handle.state::<AppState>().layout.lock().unwrap().view;
+                let _ = sync_handle.emit_to(APP_WEBVIEW, "view-changed", ViewChanged { view });
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
             let app = window.app_handle();
+            // The stats bar is a window too; only the main window counts here.
+            if window.label() != MAIN_WINDOW {
+                return;
+            }
             match event {
                 WindowEvent::Resized(_) => {
                     // Minimize button -> hide to the tray icon, if enabled.
@@ -1388,6 +1485,7 @@ pub fn run() {
                         .unwrap()
                         .minimize_to_tray;
                     if minimize_to_tray
+                        && !EXITING.load(Ordering::SeqCst)
                         && window.is_minimized().unwrap_or(false)
                         && window.is_visible().unwrap_or(false)
                     {
@@ -1396,17 +1494,36 @@ pub fn run() {
                     request_layout(app);
                 }
                 WindowEvent::CloseRequested { api, .. } => {
-                    // X button -> hide to the tray icon, if enabled. The tray's
-                    // Exit item sets EXITING and quits for real.
+                    if EXITING.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let close_to_tray = app
                         .state::<AppState>()
                         .settings
                         .lock()
                         .unwrap()
                         .close_to_tray;
-                    if close_to_tray && !EXITING.load(Ordering::SeqCst) {
+                    if close_to_tray {
+                        // X button -> hide to the tray icon. The tray's Exit
+                        // item sets EXITING and quits for real.
                         api.prevent_close();
                         let _ = window.hide();
+                    } else {
+                        // Close to tray is off: quit the whole app (tray icon,
+                        // stats bar, hotkeys), so no hidden copy stays behind.
+                        EXITING.store(true, Ordering::SeqCst);
+                        api.prevent_close();
+                        stop_hunt_internal(app);
+                        let current = app.state::<AppState>().settings.lock().unwrap().clone();
+                        let _ = settings::save(&settings_path(app), &current);
+                        app.exit(0);
+                    }
+                }
+                WindowEvent::Destroyed => {
+                    // The main window is gone: never keep a hidden app alive.
+                    if !EXITING.load(Ordering::SeqCst) {
+                        EXITING.store(true, Ordering::SeqCst);
+                        app.exit(0);
                     }
                 }
                 WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_) => {

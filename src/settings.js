@@ -62,6 +62,48 @@ function clamp(value, low, high) {
   return Math.max(low, Math.min(high, value));
 }
 
+// "Saved at 14:02:11" from a Unix time in milliseconds.
+function clockText(ms) {
+  if (!Number.isFinite(Number(ms)) || Number(ms) <= 0) return "";
+  try {
+    return new Date(Number(ms)).toLocaleTimeString();
+  } catch (err) {
+    return "";
+  }
+}
+
+// A short local time of day, for error messages.
+function nowText() {
+  try {
+    return new Date().toLocaleTimeString();
+  } catch (err) {
+    return "";
+  }
+}
+
+// How long one save may take before the page says so.
+const SAVE_TIMEOUT_MS = 8000;
+
+// Run a backend call with a time limit, so a stuck call shows an error
+// instead of leaving the page waiting forever.
+function withTimeout(promise, ms, what) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${what} took longer than ${Math.round(ms / 1000)} seconds. The app did not answer; check the Settings file line below.`));
+    }, ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 function normalize(raw) {
   const s = raw && typeof raw === "object" ? raw : {};
   const d = DEFAULT_SETTINGS;
@@ -138,7 +180,16 @@ export function createSettingsPage({ container, onChange }) {
   statusLine.hidden = true;
   const fileLine = el("p", "settings-file");
   fileLine.hidden = true;
-  head.append(statusLine, fileLine);
+  const resetBtn = el("button", "mini-btn settings-reset", "Reset to defaults");
+  resetBtn.type = "button";
+  resetBtn.title = "Put every setting back to its default value.";
+  resetBtn.addEventListener("click", () => {
+    capturing = null;
+    pending = null;
+    saveError = "";
+    patch(normalize(DEFAULT_SETTINGS));
+  });
+  head.append(statusLine, fileLine, resetBtn);
   const grid = el("div", "settings-grid");
   view.append(head, grid);
   container.append(view);
@@ -146,8 +197,9 @@ export function createSettingsPage({ container, onChange }) {
   function setStatus() {
     if (info && info.path) {
       fileLine.hidden = false;
+      const when = info.exists ? clockText(info.modifiedMs) : "";
       fileLine.textContent = info.exists
-        ? `Settings file: ${info.path}`
+        ? `Settings file: ${info.path}${when ? ` · saved ${when}` : ""}`
         : `Settings file: ${info.path} (not created yet — change any setting to save it)`;
     } else {
       fileLine.hidden = true;
@@ -187,6 +239,15 @@ export function createSettingsPage({ container, onChange }) {
     void saveLoop();
   }
 
+  async function refreshInfo() {
+    try {
+      const fresh = await Promise.resolve(api.getSettingsInfo ? api.getSettingsInfo() : null);
+      if (fresh && typeof fresh === "object") info = fresh;
+    } catch (err) {
+      /* info is only for the status line */
+    }
+  }
+
   async function saveLoop() {
     if (saving) return;
     saving = true;
@@ -194,21 +255,40 @@ export function createSettingsPage({ container, onChange }) {
       while (wanted && wanted !== confirmed) {
         const toSend = wanted;
         try {
-          const saved = normalize(await api.saveSettings(toSend));
-          confirmed = saved;
-          saveError = "";
+          await withTimeout(api.saveSettings(toSend), SAVE_TIMEOUT_MS, "Saving");
+          // Read the file back through the backend and show that, so the page
+          // can never show a value the settings file does not have.
+          let disk = toSend;
+          try {
+            disk = normalize(await withTimeout(api.getSettings(), SAVE_TIMEOUT_MS, "Reading the settings back"));
+          } catch (err) {
+            disk = normalize(toSend);
+          }
+          confirmed = disk;
           if (info) {
             info.exists = true;
             info.problem = null;
           }
-          flashNote("Saved.");
-          if (wanted === toSend) {
-            wanted = null;
-            current = saved;
+          await refreshInfo();
+          if (JSON.stringify(disk) !== JSON.stringify(normalize(toSend))) {
+            saveError = `The saved settings did not keep the change. The page now shows what the settings file has (${nowText()}).`;
+            saveNote = "";
+            if (wanted === toSend) {
+              wanted = null;
+              current = disk;
+            }
+          } else {
+            saveError = "";
+            flashNote("Saved.");
+            if (wanted === toSend) {
+              wanted = null;
+              current = disk;
+            }
           }
         } catch (err) {
           saveError = err && err.message ? err.message : String(err);
           saveNote = "";
+          await refreshInfo();
           if (wanted === toSend) {
             // Nothing newer was picked: go back to the last saved state.
             wanted = null;
@@ -524,10 +604,14 @@ export function createSettingsPage({ container, onChange }) {
     setStatus();
   }
 
+  // Read the settings from the backend. Called at start and every time the
+  // Settings page is opened, so the page always shows the file's values.
   async function load() {
+    // Never overwrite a change that is still being saved.
+    if (saving || wanted) return current;
     try {
       const [saved, details] = await Promise.all([
-        api.getSettings(),
+        withTimeout(api.getSettings(), SAVE_TIMEOUT_MS, "Loading the settings"),
         Promise.resolve(api.getSettingsInfo ? api.getSettingsInfo() : null).catch(() => null),
       ]);
       current = normalize(saved);

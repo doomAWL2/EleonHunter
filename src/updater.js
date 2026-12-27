@@ -100,6 +100,19 @@ export async function setupUpdater({ subscribe, autoCheck = true }) {
   let info = null; // UpdateInfo from the backend
   let stage = "idle"; // idle | downloading | installing | error
   let checking = false;
+  let modalOpen = false; // backend told to move the wiki page aside
+
+  // The dialog lives in the app page. The live wiki page is a separate layer
+  // above it, so the backend hides the wiki page while the dialog is open.
+  function notifyModal(open) {
+    const want = !!open;
+    if (want === modalOpen) return;
+    modalOpen = want;
+    if (typeof api.setModal !== "function") return;
+    Promise.resolve()
+      .then(() => api.setModal(want))
+      .catch(() => {});
+  }
 
   function setStatus(text, kind) {
     status.hidden = false;
@@ -178,6 +191,7 @@ export async function setupUpdater({ subscribe, autoCheck = true }) {
     goBtn.querySelector("span").textContent = "Update now";
     modal.hidden = false;
     document.body.classList.add("update-open");
+    notifyModal(true);
     goBtn.focus();
   }
 
@@ -185,6 +199,7 @@ export async function setupUpdater({ subscribe, autoCheck = true }) {
     if (stage === "downloading" || stage === "installing") return;
     modal.hidden = true;
     document.body.classList.remove("update-open");
+    notifyModal(false);
   }
 
   async function check(manual) {
@@ -233,6 +248,7 @@ export async function setupUpdater({ subscribe, autoCheck = true }) {
     if (stage === "error") {
       modal.hidden = true;
       document.body.classList.remove("update-open");
+      notifyModal(false);
       return;
     }
     closeDialog();

@@ -18,6 +18,8 @@
     "allow-set-sidebar",
     "allow-toggle-fullscreen",
     "allow-open-external",
+    "allow-set-modal",
+    "allow-wiki-action",
     "allow-open-data-folder",
     "allow-get-settings",
     "allow-get-settings-info",

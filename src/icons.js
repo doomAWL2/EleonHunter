@@ -5,6 +5,10 @@ const s = (body) =>
 export const icons = {
   sidebar: s('<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>'),
   chevronsLeft: s('<path d="m11.5 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>'),
+  arrowLeft: s('<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>'),
+  refresh: s(
+    '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>'
+  ),
   book: s(
     '<path d="M4 6a2.5 2.5 0 0 1 2.5-2.5H20v14.5H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 6v14.5"/><path d="M8 7.5h8"/><path d="M8 11h5"/>'
   ),
