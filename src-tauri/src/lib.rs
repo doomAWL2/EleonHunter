@@ -79,12 +79,22 @@ struct Catalog {
 
 #[derive(Deserialize)]
 struct RawCatalog {
+    /// Bumped whenever the bundled starter catalog changes. A local file with
+    /// an older version (or no version) is backed up and replaced once.
+    #[serde(default)]
+    version: u32,
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
     eleons: Vec<RawEntry>,
+}
+
+fn bundled_catalog_version() -> u32 {
+    serde_json::from_str::<RawCatalog>(DEFAULT_CATALOG)
+        .map(|c| c.version)
+        .unwrap_or(0)
 }
 
 #[derive(Deserialize)]
@@ -339,19 +349,28 @@ fn data_dir(app: &AppHandle) -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir().join("eleon-hunter"))
 }
 
-fn data_file(app: &AppHandle) -> PathBuf {
-    data_dir(app).join("eleons.json")
-}
-
 /// Make sure the editable catalog exists in the app data folder.
+///
+/// A missing file gets the bundled catalog. A file from an older app version
+/// (lower `version`, or no `version` at all, or not valid JSON) is copied to
+/// `eleons.backup.json` and replaced with the bundled catalog once.
 fn ensure_data_file(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = data_dir(app);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the data folder: {e}"))?;
     let file = dir.join("eleons.json");
-    if !file.exists() {
-        std::fs::write(&file, DEFAULT_CATALOG)
-            .map_err(|e| format!("Could not create eleons.json: {e}"))?;
+    if file.exists() {
+        let current = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<RawCatalog>(&text).ok())
+            .map(|c| c.version)
+            .unwrap_or(0);
+        if current >= bundled_catalog_version() {
+            return Ok(file);
+        }
+        let _ = std::fs::copy(&file, dir.join("eleons.backup.json"));
     }
+    std::fs::write(&file, DEFAULT_CATALOG)
+        .map_err(|e| format!("Could not write eleons.json: {e}"))?;
     Ok(file)
 }
 
@@ -380,6 +399,14 @@ fn sprite_data_url(dir: &Path, sprite: &str) -> String {
     }
     if sprite.starts_with("data:image/") {
         return sprite.to_string();
+    }
+    // Web links are handed to the webview as they are (the site's sprite
+    // images live on eleonadventure.com). Anything else is a local file.
+    if let Ok(url) = url::Url::parse(sprite) {
+        if url.scheme() == "https" && url.host_str().is_some() {
+            return url.to_string();
+        }
+        return String::new();
     }
     let path = Path::new(sprite);
     if path.is_absolute() || sprite.contains("..") {

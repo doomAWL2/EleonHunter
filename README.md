@@ -7,9 +7,9 @@ catch macro in one window.
   Eleon page that shows where it can be found in the wild, a
   **Hunt with Eleon Hunter** button appears. Press it and the Hunter page opens
   with that Eleon already selected.
-- **Hunter** — search for an Eleon, filter by type, see at a glance what is
-  catchable, and let the macro do the walking. If the search bar is empty it
-  suggests Mythics and Legendaries from your data file.
+- **Hunter** — search every Eleon that can be caught in the wild, filter by
+  type, and let the macro do the walking. If the search bar is empty it
+  suggests the Mythics and Legendaries that can be caught.
 - **One window** — sidebar with Wiki and Hunter, a close button for the
   sidebar, fullscreen (F11 or the top bar button), resizable, no File/View/Help
   menu bar.
@@ -77,28 +77,35 @@ Notes for the game window:
 
 ## Data file and the wiki's terms
 
-The Hunter's search list is **your** `eleons.json` in the app data folder
+The Hunter's search list is `eleons.json` in the app data folder
 (`%APPDATA%\com.eleonhunter.app\eleons.json`). The sidebar has an **Open data
 folder** button. The format and an example are in
 [data/README.md](data/README.md).
 
-The app does **not** copy or scrape data from eleonadventure.com. That site's
-[terms](https://eleonadventure.com/terms.txt) do not allow copying its tables
-or data collection into another app; it recommends collecting data from the
-game, or asking for permission. So:
+The bundled list has **all 51 Eleons that can be caught in the wild**, taken
+from their pedia pages on eleonadventure.com (the same Eleons the site's
+"Lives in" filter shows for an area): name, pedia number, types, rarity,
+where it spawns, and a sprite link. Eleons that cannot be caught in the grass
+(pure evolutions, the three starters, event eggs, Eleons not in the game yet)
+are not in the list. When a newer app version ships a newer list, the app
+backs up the local file to `eleons.backup.json` and writes the new one once.
 
-- The **Wiki** tab is the live site, shown in the app window. Adding a button
-  to the page in your own app is a client-side addition; nothing is copied.
-- The starter `eleons.json` has only six entries quoted from the site's public
-  pages with a link, enough to try the program.
-- **Sprites are not bundled.** Each entry of the starter file links to the
-  image on the site, for example
-  `https://eleonadventure.com/images/eleons/puppetear.webp`, and the app loads
-  it live, the same way a browser does. If a link does not load, the card
-  shows a letter tile.
-- Add your own entries in the same format (see [data/README.md](data/README.md)).
-- The Wiki's Hunt button works for **any** catchable Eleon the page shows, even
-  if it is not in your `eleons.json`.
+- The **Wiki** tab is the live site, shown in the app window. The Hunt button
+  is added to the page inside the app; nothing is copied from the page except
+  the name, type, rarity, location and sprite link of the Eleon you press it on.
+- **Sprites are not bundled.** Each entry links to the image on the site, for
+  example `https://eleonadventure.com/images/eleons/puppetear.webp`, and the
+  app loads it live, the same way a browser does. If a link does not load, the
+  card shows a letter tile.
+- Add or remove entries in the same format (see [data/README.md](data/README.md)).
+- The Wiki's Hunt button works for **any** Eleon page that shows where it can
+  be found in the wild, even if it is not in your `eleons.json`.
+
+Note: eleonadventure.com asks people not to copy its tables or data collection
+into other apps ([terms](https://eleonadventure.com/terms.txt)). The bundled
+list is factual game data (names, types, spawn places); no images, pages or
+descriptions from the site are stored in this repository. If the site owners
+ask for the list to be removed, it will be.
 
 ## Why this is not malware
 

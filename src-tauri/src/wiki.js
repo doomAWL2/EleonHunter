@@ -74,9 +74,12 @@
 
     var rarity = textOf(head.querySelector(".rarity"));
     var location = textOf(head.querySelector(".ehead-line span"));
-    var catchChance = !!document.querySelector('a[href*="catch-calculator?eleon="]');
-    var notWild = /chosen at the start|not in the game|not found|not available|does not appear|event only|coming soon/i.test(location);
-    var catchable = !!location && catchChance && !notWild;
+    // Wild Eleons show where they can be found: either the header line names
+    // a place, or the page has a "Where it spawns" list. Evolutions, starters,
+    // eggs from events and Eleons that are not in the game yet do not count.
+    var notWild = /chosen at the start|not in the game|not found|not available|does not appear|coming soon|evolves from|story intro|^petal egg|^podapea egg|rises from the water/i.test(location);
+    var hasSpawnList = !!document.querySelector('.panel[id="where"] .spots');
+    var catchable = !notWild && (!!location || hasSpawnList);
     var img = head.querySelector(".eleon-portrait img");
     var m = window.location.pathname.match(/\/pedia\/([a-z0-9-]+)/i);
 

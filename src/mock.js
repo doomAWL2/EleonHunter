@@ -1,35 +1,12 @@
 // In-memory stand-in for the Rust backend, used only when the UI runs in a normal browser tab
 // (Vite preview). It simulates a short hunt so the whole interface can be tried without Windows.
 
-// Sprites are loaded live from the wiki's image folder, like the real catalog does.
-const spriteUrl = (slug) => `https://eleonadventure.com/images/eleons/${slug}.webp`;
+// The same catalog the app bundles (all catchable Eleons). Sprites are loaded
+// live from the wiki's image folder.
+import bundledCatalog from "../src-tauri/data/eleons.json";
 
-const SAMPLE_ELEONS = [
-  {
-    name: "Puppetear",
-    number: 138,
-    types: ["dark"],
-    rarity: "Mythical",
-    catchable: true,
-    location: "Hollow Overgrown (secret quest, then under 0.1% in the grass)",
-    sprite: spriteUrl("puppetear"),
-  },
-  {
-    name: "Swordvereign",
-    number: null,
-    types: ["earth", "metal"],
-    rarity: "Legendary",
-    catchable: true,
-    location: "Bloombright Ruins (Legendary)",
-    sprite: spriteUrl("swordvereign"),
-  },
-  { name: "Aquietus", number: null, types: [], rarity: "Legendary", catchable: false, location: "", sprite: spriteUrl("aquietus") },
-  { name: "Vinuki", number: null, types: ["flora"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: spriteUrl("vinuki") },
-  { name: "Scoraptor", number: null, types: ["fire"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: spriteUrl("scoraptor") },
-  { name: "Cascub", number: null, types: ["water"], rarity: "Starter", catchable: false, location: "Chosen at the start", sprite: spriteUrl("cascub") },
-];
-
-const SAMPLE_SOURCE = "https://eleonadventure.com/";
+const SAMPLE_ELEONS = bundledCatalog.eleons;
+const SAMPLE_SOURCE = bundledCatalog.source;
 const SAMPLE_NOTE = "Preview catalog. In the desktop app this list comes from your local data file.";
 
 export function createMock() {
