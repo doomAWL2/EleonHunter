@@ -57,6 +57,9 @@ const real = {
   toggleFullscreen: () => invokeReal("toggle_fullscreen"),
   openExternal: (url) => invokeReal("open_external", { url }),
   openDataFolder: () => invokeReal("open_data_folder"),
+  getVersion: () => invokeReal("get_version"),
+  checkUpdate: () => invokeReal("check_update"),
+  installUpdate: (url) => invokeReal("install_update", { url }),
   listen: listenReal,
 };
 

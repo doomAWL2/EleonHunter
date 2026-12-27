@@ -17,6 +17,10 @@ catch macro in one window.
   on the Hunter page.
 - **Chime** — when the target Eleon shows up, the hunter plays a chime and
   stops by itself.
+- **Built-in updater** — **Check for updates** in the sidebar (or the green
+  **Update vX** button that appears in the top bar) downloads the new setup
+  file with a progress bar, runs it silently — no Next/Install clicks — and
+  the new version opens by itself.
 
 Built with Tauri 2: Rust for the window, the macro and the platform work, and
 plain HTML/CSS/JS for the local UI.
@@ -55,9 +59,10 @@ Eleon that does not appear in the wild.
 
 1. Download `EleonHunter-Setup-x64.exe` (installer) or
    `EleonHunter-Portable-x64.zip` (unzip and run `Eleon Hunter.exe`) from the
-   [v0.1.0 release](https://github.com/doomAWL2/EleonHunter/releases/tag/v0.1.0).
+   [latest release](https://github.com/doomAWL2/EleonHunter/releases/latest).
    No Python or other runtime is needed. The release files are built on a
    Windows runner by [.github/workflows/release.yml](.github/workflows/release.yml).
+   After that, the app updates itself (see [Updating](#updating)).
 2. Start **Eleon Hunter**, open **Hunter**, pick a catchable Eleon.
 3. Start Eleons on Roblox, stand in a grass patch, keep the game in front.
 4. Press **F6** (or click **Play** in the app). Press **F7** (or **Stop**) to
@@ -107,6 +112,25 @@ list is factual game data (names, types, spawn places); no images, pages or
 descriptions from the site are stored in this repository. If the site owners
 ask for the list to be removed, it will be.
 
+## Updating
+
+Eleon Hunter has its own updater; you do not need to download anything again.
+
+- When a newer release exists on GitHub, a green **Update vX** button shows in
+  the top bar. **Check for updates** in the sidebar does the same check by hand
+  and opens the dialog. (The check runs quietly when the app starts.)
+- **Update now** downloads `EleonHunter-Setup-x64.exe` into the temp folder.
+  The dialog shows a progress bar with the downloaded size in MB.
+- Then the setup runs with the flags `/S /UPDATE /R` (silent: no Next or
+  Install clicks, update in place, start the app again when done). The old
+  window closes; the new version opens by itself. Your data file and your
+  selected settings stay.
+- The setup installs the normal (current-user) version to
+  `%LOCALAPPDATA%\Eleon Hunter`, so no administrator prompt appears. If you
+  run the portable exe, the update switches you to that installed copy.
+- If the download fails (no internet, GitHub down), the dialog says why and
+  you can press **Try again**. The old version keeps working.
+
 ## Why this is not malware
 
 Game macros can look suspicious to scanners, so this project is built to be
@@ -114,13 +138,17 @@ boring on purpose:
 
 - **Readable source.** Rust and plain JavaScript. No obfuscated code, no packed
   executable, no embedded binary blobs or base64 screenshots.
-- **No network code of its own.** It does not download anything, does not
-  auto-update, has no analytics and no telemetry. The only network activity is
-  the wiki webview loading eleonadventure.com (and its fonts/ads, like a
-  normal browser) and the Hunter loading the sprite images linked in
-  `eleons.json` from eleonadventure.com. The UI font is bundled in the app.
-- **No files touched outside the app's own data folder.** It reads and writes
-  only `eleons.json` there.
+- **Small, visible network use.** No analytics, no telemetry, no hidden
+  requests. The app talks to the network in three places only: the wiki
+  webview loading eleonadventure.com (with its fonts/ads, like a normal
+  browser), the Hunter loading the sprite images linked in `eleons.json` from
+  eleonadventure.com, and the updater: it asks GitHub for the latest release
+  of this repository, and only accepts a setup file whose link starts with
+  `https://github.com/doomAWL2/EleonHunter/releases/download/`. The UI font is
+  bundled in the app.
+- **No files touched outside the app's own data folder and the temp folder.**
+  It reads and writes `eleons.json` in its data folder; the updater saves the
+  setup file to `%TEMP%\EleonHunter-Setup-x64.exe` and runs it.
 - **Normal input only.** It sends ordinary keyboard and mouse input
   (`SendInput`) and reads the screen pixels with GDI and Windows OCR.
 - **Narrow permissions.** The remote wiki page may call exactly one command,

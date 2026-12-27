@@ -8,6 +8,8 @@
 //! hotkeys and the small bridge that lets a "Hunt" button on the Wiki page
 //! select an Eleon in the local UI.
 
+mod updater;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
@@ -26,7 +28,7 @@ const SIDEBAR_WIDTH: f64 = 248.0;
 const WIKI_URL: &str = "https://eleonadventure.com/";
 const WIKI_SCRIPT: &str = include_str!("wiki.js");
 const DEFAULT_CATALOG: &str = include_str!("../data/eleons.json");
-const APP_WEBVIEW: &str = "app";
+pub(crate) const APP_WEBVIEW: &str = "app";
 const WIKI_WEBVIEW: &str = "wiki";
 const MAIN_WINDOW: &str = "main";
 
@@ -762,6 +764,27 @@ fn request_hunt(app: AppHandle, state: State<AppState>, payload: WikiHunt) -> Re
 }
 
 // ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_version() -> String {
+    updater::current_version()
+}
+
+#[tauri::command]
+async fn check_update() -> Result<updater::UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check)
+        .await
+        .map_err(|e| format!("The update check failed: {e}"))?
+}
+
+#[tauri::command]
+fn install_update(app: AppHandle, url: String) -> Result<(), String> {
+    updater::install(app, url)
+}
+
+// ---------------------------------------------------------------------------
 // App setup
 // ---------------------------------------------------------------------------
 
@@ -785,7 +808,10 @@ pub fn run() {
             toggle_fullscreen,
             open_external,
             open_data_folder,
-            request_hunt
+            request_hunt,
+            get_version,
+            check_update,
+            install_update
         ])
         .setup(|app| {
             let handle = app.handle().clone();

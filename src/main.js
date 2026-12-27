@@ -1,6 +1,7 @@
 import "./styles.css";
 import { api } from "./bridge.js";
 import { icons } from "./icons.js";
+import { setupUpdater } from "./updater.js";
 import { TYPES, TYPE_ORDER, typeInfo, hexToRgba, lighten } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -485,7 +486,17 @@ function renderTypeChips() {
 // ---------------------------------------------------------------------------
 function rarityPill(rarity) {
   const r = String(rarity || "").toLowerCase();
-  const kind = /mythic/.test(r) ? "mythical" : /legend/.test(r) ? "legendary" : /starter/.test(r) ? "starter" : "neutral";
+  const kind = /mythic/.test(r)
+    ? "mythical"
+    : /legend/.test(r)
+      ? "legendary"
+      : /starter/.test(r)
+        ? "starter"
+        : /rare/.test(r)
+          ? "rare"
+          : /common/.test(r)
+            ? "common"
+            : "neutral";
   return el("span", `rarity-pill ${kind}`, rarity);
 }
 
@@ -839,6 +850,14 @@ async function subscribe(event, handler) {
 // ---------------------------------------------------------------------------
 async function init() {
   setupChrome();
+  // Show the real app version (from the Rust side) next to the logo.
+  Promise.resolve()
+    .then(() => api.getVersion())
+    .then((v) => {
+      const badge = document.getElementById("brandVer");
+      if (badge && typeof v === "string" && v) badge.textContent = `v${v}`;
+    })
+    .catch(() => {});
   buildViews();
   renderView();
   setSidebar(true, false);
@@ -860,6 +879,13 @@ async function init() {
     const v = payload && typeof payload === "object" ? payload.view : payload;
     if (v === "wiki" || v === "hunter") applyView(v, false);
   });
+
+  // Built-in updater: update button + progress dialog (checks quietly on start).
+  try {
+    await setupUpdater({ subscribe });
+  } catch (err) {
+    console.warn("Updater UI failed to start:", err);
+  }
 
   try {
     state.catalog = normalizeCatalog(await api.getCatalog());

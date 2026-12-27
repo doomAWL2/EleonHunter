@@ -148,6 +148,45 @@ export function createMock() {
     async openDataFolder() {
       log("Open data folder is only available in the desktop app.");
     },
+    async getVersion() {
+      return "0.2.0";
+    },
+    async checkUpdate() {
+      // In a browser tab, add "#update-demo" to the address to try the update
+      // dialog. The desktop app checks the real GitHub release instead.
+      if (/update-demo/.test(window.location.hash)) {
+        return {
+          available: true,
+          current: "0.2.0",
+          latest: "0.2.1",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.2.1/EleonHunter-Setup-x64.exe",
+          size: 2100000,
+          notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
+        };
+      }
+      return { available: false, current: "0.2.0", latest: "0.2.0", url: null, size: 0, notes: null };
+    },
+    async installUpdate() {
+      if (!/update-demo/.test(window.location.hash)) {
+        throw new Error("Updates only work in the desktop app.");
+      }
+      const total = 2100000;
+      const steps = 28;
+      for (let i = 1; i <= steps; i++) {
+        later(i * 80, () =>
+          emit("update-progress", { stage: "downloading", downloaded: Math.round((total * i) / steps), total, message: null })
+        );
+      }
+      later(steps * 80 + 300, () => emit("update-progress", { stage: "installing", downloaded: total, total, message: null }));
+      later(steps * 80 + 1600, () =>
+        emit("update-progress", {
+          stage: "error",
+          downloaded: 0,
+          total: 0,
+          message: "Preview only: in the desktop app the setup runs silently and Eleon Hunter opens again as the new version.",
+        })
+      );
+    },
     listen(event, handler) {
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event).add(handler);

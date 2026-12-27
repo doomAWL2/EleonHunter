@@ -16,6 +16,9 @@
     "allow-set-sidebar",
     "allow-toggle-fullscreen",
     "allow-open-external",
-    "allow-open-data-folder"
+    "allow-open-data-folder",
+    "allow-get-version",
+    "allow-check-update",
+    "allow-install-update"
   ]
 }
