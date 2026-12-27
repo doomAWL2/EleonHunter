@@ -172,13 +172,34 @@ fn read_settings(path: &std::path::Path) -> Option<Settings> {
 /// Read `settings.json`. A missing or broken file gives the default settings;
 /// a broken file falls back to the backup copy from the last save.
 pub fn load(path: &std::path::Path) -> Settings {
+    load_checked(path).0
+}
+
+/// Like [`load`], but also says what went wrong with the file, so the app can
+/// show it. `None` means the file was read fine or simply does not exist yet.
+pub fn load_checked(path: &std::path::Path) -> (Settings, Option<String>) {
     if let Some(settings) = read_settings(path) {
-        return settings;
+        return (settings, None);
     }
     if let Some(settings) = read_settings(&backup_path(path)) {
-        return settings;
+        return (
+            settings,
+            Some(format!(
+                "{} could not be read, so the backup copy was used.",
+                path.display()
+            )),
+        );
     }
-    Settings::default()
+    if path.exists() {
+        return (
+            Settings::default(),
+            Some(format!(
+                "{} could not be read, so the default settings are used.",
+                path.display()
+            )),
+        );
+    }
+    (Settings::default(), None)
 }
 
 /// Write `settings.json` (pretty JSON, easy to read by hand). The old file is
@@ -199,6 +220,26 @@ pub fn save(path: &std::path::Path, settings: &Settings) -> Result<(), String> {
         // Some antivirus tools block the rename for a moment: write in place.
         std::fs::write(path, &text).map_err(|e| format!("Could not save settings: {e}"))?;
         let _ = std::fs::remove_file(&tmp);
+    }
+    // Read the file back, so a blocked or lost write gives an error here
+    // instead of quietly showing the old values after the next start.
+    let wanted = serde_json::to_string(settings).unwrap_or_default();
+    let saved = read_settings(path)
+        .and_then(|back| serde_json::to_string(&back).ok())
+        .map(|back| back == wanted)
+        .unwrap_or(false);
+    if !saved {
+        std::fs::write(path, &text).map_err(|e| format!("Could not save settings: {e}"))?;
+        let back = read_settings(path)
+            .and_then(|back| serde_json::to_string(&back).ok())
+            .map(|back| back == wanted)
+            .unwrap_or(false);
+        if !back {
+            return Err(format!(
+                "The settings file {} could not be read back after saving. Check that the folder is writable.",
+                path.display()
+            ));
+        }
     }
     Ok(())
 }

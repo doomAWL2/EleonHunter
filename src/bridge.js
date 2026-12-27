@@ -65,6 +65,7 @@ const real = {
   openExternal: (url) => invokeReal("open_external", { url }),
   openDataFolder: () => invokeReal("open_data_folder"),
   getSettings: () => invokeReal("get_settings"),
+  getSettingsInfo: () => invokeReal("get_settings_info"),
   saveSettings: (settings) => invokeReal("save_settings", { settings }),
   getVersion: () => invokeReal("get_version"),
   checkUpdate: () => invokeReal("check_update"),

@@ -236,6 +236,8 @@ struct RunningHunt {
 struct AppState {
     layout: Mutex<Layout>,
     settings: Mutex<settings::Settings>,
+    /// What went wrong when `settings.json` was read at startup, if anything.
+    settings_problem: Mutex<Option<String>>,
     ready_targets: Mutex<Vec<String>>,
     progress: Mutex<HuntProgress>,
     hunt: Mutex<Option<RunningHunt>>,
@@ -409,9 +411,13 @@ fn open_url_in_browser(url: &str) {
 // ---------------------------------------------------------------------------
 
 fn data_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("eleon-hunter"))
+    app.path().app_data_dir().unwrap_or_else(|_| {
+        // Never fall back to the temp folder unless there is no choice.
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|dir| dir.join("com.eleonhunter.app"))
+            .unwrap_or_else(|| std::env::temp_dir().join("eleon-hunter"))
+    })
 }
 
 /// Make sure the editable catalog exists in the app data folder.
@@ -1009,9 +1015,29 @@ fn settings_path(app: &AppHandle) -> PathBuf {
     data_dir(app).join("settings.json")
 }
 
+#[derive(Clone, Serialize)]
+struct SettingsInfo {
+    /// Where `settings.json` lives on this PC.
+    path: String,
+    /// True when the file exists on disk now.
+    exists: bool,
+    /// Set when the file could not be read at startup.
+    problem: Option<String>,
+}
+
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> settings::Settings {
     state.settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_settings_info(app: AppHandle, state: State<AppState>) -> SettingsInfo {
+    let path = settings_path(&app);
+    SettingsInfo {
+        exists: path.exists(),
+        path: path.display().to_string(),
+        problem: state.settings_problem.lock().unwrap().clone(),
+    }
 }
 
 #[tauri::command]
@@ -1021,10 +1047,14 @@ fn save_settings(
     settings: settings::Settings,
 ) -> Result<settings::Settings, String> {
     let clean = settings::sanitize(settings)?;
-    settings::save(&settings_path(&app), &clean)?;
-    *state.settings.lock().unwrap() = clean.clone();
-    let _ = app.emit_to(APP_WEBVIEW, "settings-changed", clean.clone());
-    Ok(clean)
+    let path = settings_path(&app);
+    settings::save(&path, &clean)?;
+    // Use what the file says now, so the page always shows the saved state.
+    let stored = settings::load(&path);
+    *state.settings.lock().unwrap() = stored.clone();
+    *state.settings_problem.lock().unwrap() = None;
+    let _ = app.emit_to(APP_WEBVIEW, "settings-changed", stored.clone());
+    Ok(stored)
 }
 
 // ---------------------------------------------------------------------------
@@ -1126,6 +1156,7 @@ pub fn run() {
         .manage(AppState {
             layout: Mutex::new(Layout::default()),
             settings: Mutex::new(settings::Settings::default()),
+            settings_problem: Mutex::new(None),
             ready_targets: Mutex::new(Vec::new()),
             progress: Mutex::new(HuntProgress::default()),
             hunt: Mutex::new(None),
@@ -1146,6 +1177,7 @@ pub fn run() {
             open_data_folder,
             request_hunt,
             get_settings,
+            get_settings_info,
             save_settings,
             get_version,
             check_update,
@@ -1222,7 +1254,7 @@ pub fn run() {
             }
 
             // Load the saved settings and start on the page the user picked.
-            let saved = settings::load(&settings_path(&handle));
+            let (saved, settings_problem) = settings::load_checked(&settings_path(&handle));
             let start_view = match saved.start_page {
                 settings::StartPage::Wiki => View::Wiki,
                 settings::StartPage::Hunter => View::Hunter,
@@ -1230,6 +1262,7 @@ pub fn run() {
             {
                 let state = app.state::<AppState>();
                 *state.settings.lock().unwrap() = saved;
+                *state.settings_problem.lock().unwrap() = settings_problem;
                 *state.layout.lock().unwrap() = Layout {
                     view: start_view,
                     sidebar_open: true,
@@ -1291,6 +1324,9 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             stop_hunt_internal(handle);
+            // Last write of the settings, in case a change missed its save.
+            let current = handle.state::<AppState>().settings.lock().unwrap().clone();
+            let _ = settings::save(&settings_path(handle), &current);
         }
     });
 }

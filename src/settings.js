@@ -120,6 +120,8 @@ export function createSettingsPage({ container, onChange }) {
   let saveError = "";
   let saveNote = "";
   let noteTimer = null;
+  // Where the backend keeps settings.json: { path, exists, problem }.
+  let info = null;
 
   const view = el("div", "settings-view");
   const head = el("div", "page-head");
@@ -129,12 +131,23 @@ export function createSettingsPage({ container, onChange }) {
   );
   const statusLine = el("p", "settings-status");
   statusLine.hidden = true;
-  head.append(statusLine);
+  const fileLine = el("p", "settings-file");
+  fileLine.hidden = true;
+  head.append(statusLine, fileLine);
   const grid = el("div", "settings-grid");
   view.append(head, grid);
   container.append(view);
 
   function setStatus() {
+    if (info && info.path) {
+      fileLine.hidden = false;
+      fileLine.textContent = info.exists
+        ? `Settings file: ${info.path}`
+        : `Settings file: ${info.path} (not created yet — change any setting to save it)`;
+    } else {
+      fileLine.hidden = true;
+      fileLine.textContent = "";
+    }
     if (saveError) {
       statusLine.hidden = false;
       statusLine.className = "settings-status error";
@@ -165,6 +178,10 @@ export function createSettingsPage({ container, onChange }) {
       const saved = await api.saveSettings(next);
       current = normalize(saved);
       saveError = "";
+      if (info) {
+        info.exists = true;
+        info.problem = null;
+      }
       flashNote("Saved.");
     } catch (err) {
       saveError = err && err.message ? err.message : String(err);
@@ -476,8 +493,13 @@ export function createSettingsPage({ container, onChange }) {
 
   async function load() {
     try {
-      current = normalize(await api.getSettings());
-      saveError = "";
+      const [saved, details] = await Promise.all([
+        api.getSettings(),
+        Promise.resolve(api.getSettingsInfo ? api.getSettingsInfo() : null).catch(() => null),
+      ]);
+      current = normalize(saved);
+      info = details && typeof details === "object" ? details : null;
+      saveError = info && info.problem ? info.problem : "";
     } catch (err) {
       current = normalize(DEFAULT_SETTINGS);
       saveError = `Could not load settings: ${err && err.message ? err.message : String(err)}`;

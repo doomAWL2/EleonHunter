@@ -18,6 +18,7 @@ fn main() {
                 "open_data_folder",
                 "request_hunt",
                 "get_settings",
+                "get_settings_info",
                 "save_settings",
                 "get_version",
                 "check_update",

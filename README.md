@@ -76,9 +76,11 @@ sprites from eleonadventure.com.
    - **Not sure** (the name could not be read, has 1–2 letters, or is only a
      few letters off a target and does not match any other Eleon in your data
      file, or is at least 45% like a target while matching no other Eleon):
-     with **Pause when not sure what it found** on (default), the macro clicks
-     nothing, plays a two-tone warning and stops with the box open so you can
-     look at it.
+     the macro reads the name again, up to 4 times with a short wait in
+     between (it also reads the top-right battle panel). If it is still not
+     sure, then with **Pause when not sure what it found** on (default) it
+     clicks nothing, plays a two-tone warning and stops with the box open so
+     you can look at it.
 5. **Anti-AFK:** when you give no keyboard or mouse input for a while (5
    minutes by default), it taps Space (Jump) once so Roblox does not kick you
    from the server. Any input from you resets the wait; it can be turned off.
@@ -185,7 +187,10 @@ The **Settings** page (in the sidebar and in the tray menu) has four cards:
 
 Every change saves at once. The settings live in
 `%APPDATA%\com.eleonhunter.app\settings.json`, next to `eleons.json`, so the
-updater never touches them. The file is plain JSON and can be deleted to go
+updater never touches them. The Settings page shows this path at the top, and
+the Activity log shows it when the app starts. Each save is read back from
+the file, so a blocked write shows an error instead of silently failing. The
+last good file is kept as `settings.backup.json`. The file is plain JSON and can be deleted to go
 back to the defaults. The tray menu's **Edit Eleon data** opens the same
 folder. You can read or change the settings there by hand while the app is
 closed.

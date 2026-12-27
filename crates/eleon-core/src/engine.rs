@@ -18,6 +18,8 @@ pub const STUCK_LEVEL: f32 = 2.0; // raise if it keeps walking into walls
 pub const NO_ENCOUNTER_LIMIT: f32 = 300.0; // seconds without a real battle before walking back
 pub const GRASS_LEVEL: f32 = 0.2; // higher = fussier about what counts as grass
 pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
+/// How many times the name is read again before the hunt pauses.
+pub const NAME_TRIES: u32 = 4;
 
 /// Where each button appears on screen: left, top, right, bottom (0..1).
 const RUN_AREA: (f32, f32, f32, f32) = (0.6, 0.6, 1.0, 1.0);
@@ -444,16 +446,20 @@ impl Hunt {
         };
         // Windows OCR accepts images up to about 2600 pixels wide.
         let upscale = raw.width.max(raw.height) * 2 <= 2400;
+        let fit = |f: Frame| if upscale { f.upscaled(2) } else { f };
         let mut tries: Vec<Frame> = Vec::new();
         // Light box with dark text, as in the current game.
-        tries.push(if upscale { raw.upscaled(2) } else { raw.clone() });
+        tries.push(fit(raw.clone()));
         tries.push(raw.clone());
         // Dark box with white text, as in older game versions.
-        let dark = raw.thresholded(170);
-        tries.push(if upscale { dark.upscaled(2) } else { dark });
+        tries.push(fit(raw.thresholded(120)));
+        tries.push(fit(raw.thresholded(170)));
+        tries.push(fit(raw.thresholded(200)));
         for prepared in tries {
             if let Ok(words) = ocr::words(&prepared) {
-                let name = name::name_from_prompt(&ocr::join_text(&words));
+                let texts: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
+                let refs: Vec<&str> = texts.iter().map(|t| t.as_str()).collect();
+                let name = name::name_from_words(&refs);
                 if !name.is_empty() {
                     return name;
                 }
@@ -473,15 +479,26 @@ impl Hunt {
         let Ok(raw) = screen::capture(left, top, width, height) else {
             return String::new();
         };
-        let prepared = raw.thresholded(170).upscaled(2);
-        match ocr::words(&prepared) {
-            Ok(words) => {
-                let texts: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
-                let refs: Vec<&str> = texts.iter().map(|t| t.as_str()).collect();
-                name::name_from_panel(&refs)
+        let upscale = raw.width.max(raw.height) * 2 <= 2400;
+        let fit = |f: Frame| if upscale { f.upscaled(2) } else { f };
+        let tries: Vec<Frame> = vec![
+            fit(raw.thresholded(120)),
+            fit(raw.thresholded(170)),
+            fit(raw.clone()),
+            raw,
+        ];
+        for prepared in tries {
+            let Ok(words) = ocr::words(&prepared) else {
+                continue;
+            };
+            let texts: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
+            let refs: Vec<&str> = texts.iter().map(|t| t.as_str()).collect();
+            let name = name::name_from_panel(&refs);
+            if !name.is_empty() {
+                return name;
             }
-            Err(_) => String::new(),
         }
+        String::new()
     }
 
     /// Look for "No" next to "Yes"; fall back to the known offset.
@@ -686,24 +703,68 @@ impl Hunt {
                 return Err(self.fail("The Yes button never appeared. Stopping."));
             };
 
-            std::thread::sleep(Duration::from_millis(300));
-            let mut name = self.read_name(&yes);
-            if name.is_empty() {
-                // The confirm box can be hard to read. The wild Eleon's name
-                // is also in the top-right battle panel.
-                let panel = self.panel_name();
-                if !panel.is_empty() {
-                    name = panel;
-                    if self.panel_says_enraged() {
-                        enraged = true;
+            // Let the box settle, then read the name. OCR misses a name now
+            // and then; a second look after a short wait often reads it, so
+            // try a few times before pausing.
+            std::thread::sleep(Duration::from_millis(450));
+            let mut name = String::new();
+            let mut reading = name::Reading::Other(String::new());
+            let mut panel_used = false;
+            for read_try in 0..NAME_TRIES {
+                self.check()?;
+                let mut read = self.read_name(&yes);
+                let mut panel = false;
+                if read.is_empty() {
+                    // The confirm box can be hard to read. The wild Eleon's
+                    // name is also in the top-right battle panel.
+                    let from_panel = self.panel_name();
+                    if !from_panel.is_empty() {
+                        read = from_panel;
+                        panel = true;
+                        if self.panel_says_enraged() {
+                            enraged = true;
+                        }
                     }
-                    self.log("Read the name from the battle panel.");
                 }
+                if name::says_enraged(&read) {
+                    enraged = true;
+                }
+                let clean = read.replace("enraged", "");
+                let next = if clean.is_empty() {
+                    name::Reading::Other(String::new())
+                } else {
+                    name::classify(&clean, &self.targets, &self.options.known_names)
+                };
+                let unsure = clean.is_empty() || matches!(next, name::Reading::Unclear { .. });
+                let last = read_try + 1 >= NAME_TRIES;
+                if unsure && !last {
+                    if clean.is_empty() {
+                        self.log(&format!(
+                            "Couldn't read the name, trying again ({}/{}).",
+                            read_try + 2,
+                            NAME_TRIES
+                        ));
+                    } else {
+                        self.log(&format!(
+                            "Read '{clean}' but not sure, trying again ({}/{}).",
+                            read_try + 2,
+                            NAME_TRIES
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(500 + 300 * read_try as u64));
+                    name = clean;
+                    reading = next;
+                    panel_used = panel;
+                    continue;
+                }
+                name = clean;
+                reading = next;
+                panel_used = panel;
+                break;
             }
-            if name::says_enraged(&name) {
-                enraged = true;
+            if panel_used && !name.is_empty() {
+                self.log("Read the name from the battle panel.");
             }
-            name = name.replace("enraged", "");
             if attempt == 0 && !name.is_empty() && !enraged {
                 // This is a normal encounter: remember this spot to come back to.
                 self.last_normal = Instant::now();
@@ -712,14 +773,14 @@ impl Hunt {
             let (_, score) = self.closest_target(&name);
             self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
             if name.is_empty() {
-                let message = "Couldn't read the name. Paused with the box open — check the screen.";
+                let message =
+                    "Couldn't read the name after several tries. Paused with the box open — check the screen.";
                 return Err(if self.options.pause_unclear {
                     self.pause(message)
                 } else {
                     self.fail(message)
                 });
             }
-            let reading = name::classify(&name, &self.targets, &self.options.known_names);
             match reading {
                 name::Reading::Target(target) => {
                     // Press No: keep the box open for the player.

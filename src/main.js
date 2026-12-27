@@ -1139,6 +1139,15 @@ async function init() {
   } catch (err) {
     addLog(`Could not load settings: ${errText(err)}`);
   }
+  // Put the settings file path in the Activity log so a save problem is easy
+  // to see and report.
+  try {
+    const info = await api.getSettingsInfo();
+    if (info && info.problem) addLog(`Settings: ${info.problem}`);
+    else if (info && info.path) addLog(`Settings file: ${info.path}`);
+  } catch (err) {
+    /* older backend without getSettingsInfo */
+  }
   applyKeybindLabels();
 
   // Subscribe before reading state so no event is missed.

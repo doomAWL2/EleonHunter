@@ -177,6 +177,34 @@ pub fn classify(read: &str, targets: &[String], known: &[String]) -> Reading {
     Reading::Other(String::new())
 }
 
+/// Pull the Eleon name out of the OCR words of the "Are you sure you want to
+/// run away from ...?" box. Also works when "from" is misread or missing:
+/// then it takes the words after "away" and skips a misread of "from".
+pub fn name_from_words(words: &[&str]) -> String {
+    let text = words.join(" ");
+    let name = name_from_prompt(&text);
+    if !name.is_empty() {
+        return name;
+    }
+    let mut after: Option<usize> = None;
+    for (i, word) in words.iter().enumerate() {
+        if normalize(word).contains("away") {
+            after = Some(i + 1);
+        }
+    }
+    let Some(start) = after else {
+        return String::new();
+    };
+    let rest = &words[start.min(words.len())..];
+    // Drop a leading misread of "from" ("frem", "form", ...) when a name follows.
+    let rest = if rest.len() >= 2 { &rest[1..] } else { rest };
+    let name = normalize(&rest.join(" "));
+    if name.len() < 3 || is_match(&name, "from") {
+        return String::new();
+    }
+    name
+}
+
 /// Pick the Eleon name from the words of the top-right battle panel
 /// ("Lv.14", "Cocoonome", "HP", "42/42"). Returns an empty string when
 /// there is not exactly one clear name.
@@ -184,7 +212,9 @@ pub fn name_from_panel(words: &[&str]) -> String {
     let mut found: Vec<String> = Vec::new();
     for word in words {
         let n = normalize(word);
-        if n.len() < 3 || matches!(n.as_str(), "enraged" | "level" | "wild") {
+        // Short bits like "lv", "lvl", "hp" or a split-off part of a name
+        // must not count as the Eleon name.
+        if n.len() < 4 || matches!(n.as_str(), "enraged" | "level" | "wild") {
             continue;
         }
         if !found.contains(&n) {
@@ -326,11 +356,42 @@ mod tests {
     }
 
     #[test]
+    fn extracts_name_from_words_with_misread_from() {
+        assert_eq!(
+            name_from_words(&[
+                "Are", "you", "sure", "you", "want", "to", "run", "away", "from", "Cocoonome?"
+            ]),
+            "cocoonome"
+        );
+        assert_eq!(
+            name_from_words(&[
+                "Are", "you", "sure", "you", "want", "to", "run", "away", "frem", "Moldarv?"
+            ]),
+            "moldarv"
+        );
+        assert_eq!(
+            name_from_words(&["Are", "you", "sure", "you", "want", "to", "runaway", "Moldarv?"]),
+            "moldarv"
+        );
+        assert_eq!(
+            name_from_words(&["Are", "you", "sure", "you", "want", "to", "run", "away", "from"]),
+            ""
+        );
+        assert_eq!(name_from_words(&["Yes", "No"]), "");
+    }
+
+    #[test]
     fn picks_name_from_panel() {
         assert_eq!(
             name_from_panel(&["Lv.14", "Cocoonome", "HP", "42/42"]),
             "cocoonome"
         );
+        // Junk words like "Lvl" or a split name must not hide the name.
+        assert_eq!(
+            name_from_panel(&["Lvl16", "Moldarv", "HP", "44/44"]),
+            "moldarv"
+        );
+        assert_eq!(name_from_panel(&["Lv.14", "Mol", "HP", "9/9"]), "");
         assert_eq!(
             name_from_panel(&["Enraged", "Cocoonome", "Lv.14"]),
             "cocoonome"

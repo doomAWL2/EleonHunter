@@ -20,6 +20,7 @@
     "allow-open-external",
     "allow-open-data-folder",
     "allow-get-settings",
+    "allow-get-settings-info",
     "allow-save-settings",
     "allow-get-version",
     "allow-check-update",

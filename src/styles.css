@@ -1682,6 +1682,12 @@ body[data-view="settings"] .wiki-view {
 .settings-status.error {
   color: #fca5a5;
 }
+.settings-file {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: #8b91b3;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 720px) {
   .settings-view {
