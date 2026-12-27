@@ -23,7 +23,7 @@ function mb(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export async function setupUpdater({ subscribe }) {
+export async function setupUpdater({ subscribe, autoCheck = true }) {
   const topbarRight = document.querySelector(".topbar-right");
   const fullscreenBtn = document.getElementById("fullscreenBtn");
   const foot = document.querySelector(".sidebar-foot");
@@ -263,5 +263,5 @@ export async function setupUpdater({ subscribe }) {
   });
 
   // Quiet check shortly after start so the Update button appears by itself.
-  setTimeout(() => check(false), 1500);
+  if (autoCheck) setTimeout(() => check(false), 1500);
 }

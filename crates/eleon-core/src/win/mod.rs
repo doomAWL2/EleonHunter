@@ -3,4 +3,5 @@
 pub mod audio;
 pub mod input;
 pub mod ocr;
+pub mod power;
 pub mod screen;

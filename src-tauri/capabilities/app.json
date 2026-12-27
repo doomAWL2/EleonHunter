@@ -17,6 +17,8 @@
     "allow-toggle-fullscreen",
     "allow-open-external",
     "allow-open-data-folder",
+    "allow-get-settings",
+    "allow-save-settings",
     "allow-get-version",
     "allow-check-update",
     "allow-install-update"

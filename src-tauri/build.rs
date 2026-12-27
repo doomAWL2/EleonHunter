@@ -15,6 +15,8 @@ fn main() {
                 "open_external",
                 "open_data_folder",
                 "request_hunt",
+                "get_settings",
+                "save_settings",
                 "get_version",
                 "check_update",
                 "install_update",

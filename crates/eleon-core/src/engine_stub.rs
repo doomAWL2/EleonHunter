@@ -12,6 +12,33 @@ pub enum HuntEvent {
     },
 }
 
+/// Options for one hunt, taken from the app settings.
+#[derive(Clone, Debug)]
+pub struct HuntOptions {
+    /// Play the chime when the target is found.
+    pub chime: bool,
+    /// Chime volume, 0.0 to 1.0.
+    pub chime_volume: f32,
+    /// Walk back to the last normal encounter after a long time with none.
+    pub walk_back: bool,
+    /// Seconds without a normal encounter before walking back.
+    pub walk_back_seconds: f32,
+    /// Keep the screen and PC awake while hunting.
+    pub keep_awake: bool,
+}
+
+impl Default for HuntOptions {
+    fn default() -> Self {
+        HuntOptions {
+            chime: true,
+            chime_volume: 0.7,
+            walk_back: true,
+            walk_back_seconds: 300.0,
+            keep_awake: true,
+        }
+    }
+}
+
 pub struct HuntControl;
 
 impl HuntControl {
@@ -19,8 +46,16 @@ impl HuntControl {
 }
 
 pub fn start(
+    target: &str,
+    sink: impl Fn(HuntEvent) + Send + Sync + 'static,
+) -> Result<HuntControl, String> {
+    start_with(target, sink, HuntOptions::default())
+}
+
+pub fn start_with(
     _target: &str,
     sink: impl Fn(HuntEvent) + Send + Sync + 'static,
+    _options: HuntOptions,
 ) -> Result<HuntControl, String> {
     let message = "The hunter only runs on Windows 10 or 11.".to_string();
     sink(HuntEvent::Log(message.clone()));

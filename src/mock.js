@@ -9,12 +9,38 @@ const SAMPLE_ELEONS = bundledCatalog.eleons;
 const SAMPLE_SOURCE = bundledCatalog.source;
 const SAMPLE_NOTE = "Preview catalog. In the desktop app this list comes from your local data file.";
 
+const SETTINGS_KEY = "eleonHunterSettings";
+const DEFAULT_SETTINGS = {
+  startKey: { code: 117, label: "F6" },
+  stopKey: { code: 118, label: "F7" },
+  minimizeToTray: true,
+  closeToTray: true,
+  startPage: "hunter",
+  checkUpdates: true,
+  chime: true,
+  chimeVolume: 70,
+  walkBack: true,
+  walkBackMinutes: 5,
+  keepAwake: true,
+};
+
+function loadMockSettings() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || "null");
+    if (raw && typeof raw === "object") return { ...DEFAULT_SETTINGS, ...raw };
+  } catch (err) {
+    /* private mode or bad JSON: use the defaults */
+  }
+  return { ...DEFAULT_SETTINGS };
+}
+
 export function createMock() {
   const listeners = new Map();
   const timers = new Set();
   const state = { running: false, armed: false, target: null, status: "Ready", encounters: 0, found: false };
   let view = "hunter";
   let fullscreen = false;
+  let settings = loadMockSettings();
 
   function emit(event, payload) {
     const set = listeners.get(event);
@@ -55,10 +81,10 @@ export function createMock() {
       };
     },
     async getState() {
-      return { ...state };
+      return { ...state, view };
     },
     async setView(next) {
-      if (next === "wiki" || next === "hunter") view = next;
+      if (next === "wiki" || next === "hunter" || next === "settings") view = next;
     },
     async setSidebar() {},
     async setHuntingReady(name) {
@@ -75,7 +101,7 @@ export function createMock() {
       clearTimers();
       Object.assign(state, { running: true, armed: true, target: name, status: "Hunting...", encounters: 0, found: false });
       emitState();
-      log(`Hunting: ${name}. Stand in the grass, click back into Roblox, then press F6 (F7 stops).`);
+      log(`Hunting: ${name}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
       const script = [
         [
           900,
@@ -148,8 +174,25 @@ export function createMock() {
     async openDataFolder() {
       log("Open data folder is only available in the desktop app.");
     },
+    async getSettings() {
+      return JSON.parse(JSON.stringify(settings));
+    },
+    async saveSettings(next) {
+      const clean = { ...settings, ...(next && typeof next === "object" ? next : {}) };
+      if (clean.startKey && clean.stopKey && Number(clean.startKey.code) === Number(clean.stopKey.code)) {
+        throw new Error("Start hunt and Stop hunt must use different keys.");
+      }
+      settings = clean;
+      try {
+        window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (err) {
+        /* storage may be blocked; the settings still work for this tab */
+      }
+      emit("settings-changed", JSON.parse(JSON.stringify(settings)));
+      return JSON.parse(JSON.stringify(settings));
+    },
     async getVersion() {
-      return "0.2.1";
+      return "0.3.0";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -157,14 +200,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.2.0",
-          latest: "0.2.2",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.2.2/EleonHunter-Setup-x64.exe",
+          current: "0.3.0",
+          latest: "0.3.1",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.3.1/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.2.1", latest: "0.2.1", url: null, size: 0, notes: null };
+      return { available: false, current: "0.3.0", latest: "0.3.0", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -198,16 +241,17 @@ export function createMock() {
   };
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "F6") {
+    const code = Number(e.keyCode || 0);
+    if (code === Number(settings.startKey.code)) {
       e.preventDefault();
       if (view !== "hunter") {
-        log("Open the Hunter page and pick a catchable Eleon first.");
+        log(`${settings.startKey.label} works on the Hunter page. Pick an Eleon there first.`);
       } else if (!state.armed || !state.target) {
-        log("Pick a catchable Eleon first.");
+        log(`Select a catchable Eleon first, then press ${settings.startKey.label}.`);
       } else if (!state.running) {
         mock.startHunt(state.target).catch((err) => log(err.message || String(err)));
       }
-    } else if (e.key === "F7") {
+    } else if (code === Number(settings.stopKey.code)) {
       e.preventDefault();
       mock.stopHunt();
     }

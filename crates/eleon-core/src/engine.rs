@@ -10,7 +10,7 @@ use crate::rng::Rng;
 use crate::sound;
 use crate::trail::Trail;
 use crate::vision::{self, Frame};
-use crate::win::{audio, input, ocr, screen};
+use crate::win::{audio, input, ocr, power, screen};
 
 pub const COOLDOWN: f32 = 3.5; // seconds of moving around between battles
 pub const VOLUME: f32 = 0.7; // chime volume, 0 to 1
@@ -36,6 +36,33 @@ pub enum HuntEvent {
     },
 }
 
+/// Options for one hunt, taken from the app settings.
+#[derive(Clone, Debug)]
+pub struct HuntOptions {
+    /// Play the chime when the target is found.
+    pub chime: bool,
+    /// Chime volume, 0.0 to 1.0.
+    pub chime_volume: f32,
+    /// Walk back to the last normal encounter after a long time with none.
+    pub walk_back: bool,
+    /// Seconds without a normal encounter before walking back.
+    pub walk_back_seconds: f32,
+    /// Keep the screen and PC awake while hunting.
+    pub keep_awake: bool,
+}
+
+impl Default for HuntOptions {
+    fn default() -> Self {
+        HuntOptions {
+            chime: true,
+            chime_volume: VOLUME,
+            walk_back: true,
+            walk_back_seconds: NO_ENCOUNTER_LIMIT,
+            keep_awake: true,
+        }
+    }
+}
+
 /// Handle used to stop a running hunt.
 pub struct HuntControl {
     stop: Arc<AtomicBool>,
@@ -59,12 +86,26 @@ enum BattleEnd {
 
 type Sink = Arc<dyn Fn(HuntEvent) + Send + Sync>;
 
-/// Start hunting for `target` on a background thread.
+/// Start hunting for `target` on a background thread with the default options.
 pub fn start(target: &str, sink: impl Fn(HuntEvent) + Send + Sync + 'static) -> Result<HuntControl, String> {
+    start_with(target, sink, HuntOptions::default())
+}
+
+/// Start hunting for `target` on a background thread.
+pub fn start_with(
+    target: &str,
+    sink: impl Fn(HuntEvent) + Send + Sync + 'static,
+    options: HuntOptions,
+) -> Result<HuntControl, String> {
     let target = name::normalize(target);
     if target.is_empty() {
         return Err("Type an Eleon name first.".to_string());
     }
+    let options = HuntOptions {
+        chime_volume: options.chime_volume.clamp(0.0, 1.0),
+        walk_back_seconds: options.walk_back_seconds.clamp(10.0, 3600.0),
+        ..options
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let sink: Sink = Arc::new(sink);
@@ -72,10 +113,16 @@ pub fn start(target: &str, sink: impl Fn(HuntEvent) + Send + Sync + 'static) -> 
     std::thread::Builder::new()
         .name("eleon-hunt".to_string())
         .spawn(move || {
+            if options.keep_awake {
+                power::keep_awake(true);
+            }
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut hunt = Hunt::new(target.clone(), stop_thread, sink_thread.clone());
+                let mut hunt = Hunt::new(target.clone(), stop_thread, sink_thread.clone(), options.clone());
                 hunt.run()
             }));
+            if options.keep_awake {
+                power::keep_awake(false);
+            }
             let (found, reason) = match result {
                 Ok((found, reason)) => (found, reason),
                 Err(_) => (false, "The hunter hit an unexpected error and stopped.".to_string()),
@@ -94,6 +141,7 @@ struct Hunt {
     target: String,
     stop: Arc<AtomicBool>,
     sink: Sink,
+    options: HuntOptions,
     screen: (i32, i32),
     held: Vec<char>,
     turning: bool,
@@ -105,13 +153,14 @@ struct Hunt {
 }
 
 impl Hunt {
-    fn new(target: String, stop: Arc<AtomicBool>, sink: Sink) -> Self {
+    fn new(target: String, stop: Arc<AtomicBool>, sink: Sink, options: HuntOptions) -> Self {
         screen::init_dpi();
         let now = Instant::now();
         Hunt {
             target,
             stop,
             sink,
+            options,
             screen: screen::screen_size(),
             held: Vec::new(),
             turning: false,
@@ -342,8 +391,14 @@ impl Hunt {
                     return Ok(run);
                 }
             }
-            if now.duration_since(self.last_normal).as_secs_f32() > NO_ENCOUNTER_LIMIT {
-                self.log("No encounters for 5 minutes. Walking back to the last spot.");
+            if self.options.walk_back
+                && now.duration_since(self.last_normal).as_secs_f32() > self.options.walk_back_seconds
+            {
+                let minutes = (self.options.walk_back_seconds / 60.0).round().max(1.0) as u32;
+                self.log(&format!(
+                    "No encounters for {minutes} minute{}. Walking back to the last spot.",
+                    if minutes == 1 { "" } else { "s" }
+                ));
                 if let Some(run) = self.go_back()? {
                     return Ok(run);
                 }
@@ -509,7 +564,9 @@ impl Hunt {
                 };
                 self.press(nx, ny)?;
                 self.stop_moving();
-                audio::play_async(sound::chime_wav(VOLUME));
+                if self.options.chime {
+                    audio::play_async(sound::chime_wav(self.options.chime_volume));
+                }
                 self.log(&format!("FOUND {}! Catch it yourself.", self.target.to_uppercase()));
                 return Ok(BattleEnd::Found);
             }

@@ -7,14 +7,26 @@ catch macro in one window.
   Eleon page that shows where it can be found in the wild, a
   **Hunt with Eleon Hunter** button appears. Press it and the Hunter page opens
   with that Eleon already selected.
-- **Hunter** — search every Eleon that can be caught in the wild, filter by
-  type, and let the macro do the walking. If the search bar is empty it
-  suggests the Mythics and Legendaries that can be caught.
-- **One window** — sidebar with Wiki and Hunter, a close button for the
-  sidebar, fullscreen (F11 or the top bar button), resizable, no File/View/Help
-  menu bar.
-- **F6 / F7** — start and stop from inside the game once an Eleon is selected
-  on the Hunter page.
+- **Hunter** — shows all 51 Eleons that can be caught in the wild at once,
+  sorted by rarity (Common, Rare, Legendary, Mythical) and then by name A to Z.
+  Pick up to **2 type** chips at a time (Eleons with either type), click rarity
+  chips on or off (Common, Rare, Legendary, Mythical, or **All rarities** to
+  turn them all on or off), search by name, and let the macro do the walking.
+- **One window** — sidebar with Wiki, Hunter and Settings, a close button for
+  the sidebar, fullscreen (F11 or the top bar button), resizable, no
+  File/View/Help menu bar.
+- **Keybinds** — F6 starts and F7 stops by default. Change them in **Settings**:
+  click Change, press the new key (for example Numpad 3 or Page Down), then
+  press **Confirm** or **Cancel**. The new keys show in the top bar, the
+  Hunter buttons and the notes, and they are saved in `settings.json`, so they
+  stay through updates.
+- **Tray icon** — the minimize button and the X button hide the window to the
+  tray (both can be turned off in Settings). Right-click the tray icon for
+  **Wiki**, **Hunter**, **Settings**, **Edit Eleon data** and **Exit**;
+  left-click opens the window.
+- **Settings page** — keybinds, tray behavior, the start page, the chime and its
+  volume, walk-back on/off and minutes, keep the screen awake while hunting,
+  and the update check on start. Every change saves by itself.
 - **Chime** — when the target Eleon shows up, the hunter plays a chime and
   stops by itself.
 - **Built-in updater** — **Check for updates** in the sidebar (or the green
@@ -33,7 +45,7 @@ sprites from eleonadventure.com.
 ## What the macro does
 
 1. You select an Eleon, stand in a grass patch in Eleons, and press **Play**
-   (or **F6**).
+   (or the Start key, F6 by default).
 2. It watches the screen for the orange **"!"** marker above wild Eleons. When
    it sees one, it walks toward it (turning the camera when nothing is in
    sight) and paces on the spot in the grass when there is nothing to walk to.
@@ -44,12 +56,12 @@ sprites from eleonadventure.com.
      does not mark you as away, and starts again.
    - **Your target:** it clicks **No** (so the box stays open for you), plays
      the chime, and stops the macro.
-5. If there was no normal (non-enraged) battle for 5 minutes, it walks back
-   along the path it came from to the place of the last real encounter and
-   tries again.
+5. If there was no normal (non-enraged) battle for the time set in Settings
+   (5 minutes by default), it walks back along the path it came from to the
+   place of the last real encounter and tries again. This can be turned off.
 
 The first battle is ignored for the walk-back timer only when it is a normal
-encounter; enraged encounters do not reset it. **F7** or **Stop** stops at any
+encounter; enraged encounters do not reset it. The Stop key or **Stop** stops at any
 time. The macro releases every key and mouse button when it stops.
 
 Only catchable Eleons can be selected, so you cannot start the hunter for an
@@ -130,6 +142,27 @@ Eleon Hunter has its own updater; you do not need to download anything again.
   run the portable exe, the update switches you to that installed copy.
 - If the download fails (no internet, GitHub down), the dialog says why and
   you can press **Try again**. The old version keeps working.
+
+## Settings
+
+The **Settings** page (in the sidebar and in the tray menu) has four cards:
+
+- **Keybinds** — **Start hunt** (F6) and **Stop hunt** (F7). Click **Change**,
+  press the key you want, then press **Confirm** (or **Cancel**). Esc, F11,
+  Shift/Ctrl/Alt, mouse buttons and the lock keys cannot be used. Start and
+  Stop must be different keys.
+- **Window and tray** — minimize to tray, close button hides to tray, and the
+  page to open on start (Hunter or Wiki).
+- **Hunting** — chime on or off, chime volume, walk back after no encounter
+  (on/off and 1–30 minutes), and keep the screen awake while hunting.
+- **Updates** — check for updates when Eleon Hunter starts.
+
+Every change saves at once. The settings live in
+`%APPDATA%\com.eleonhunter.app\settings.json`, next to `eleons.json`, so the
+updater never touches them. The file is plain JSON and can be deleted to go
+back to the defaults. The tray menu's **Edit Eleon data** opens the same
+folder. You can read or change the settings there by hand while the app is
+closed.
 
 ## Why this is not malware
 

@@ -106,12 +106,10 @@ fn is_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
 }
 
-/// True while the F6 key is held down.
-pub fn f6_down() -> bool {
-    is_down(VK_F6)
-}
-
-/// True while the F7 key is held down.
-pub fn f7_down() -> bool {
-    is_down(VK_F7)
+/// True while the key with this Windows virtual-key code is held down.
+pub fn key_down_vk(vk: u32) -> bool {
+    if !(1..=254).contains(&vk) {
+        return false;
+    }
+    is_down(VIRTUAL_KEY(vk as u16))
 }

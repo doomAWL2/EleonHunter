@@ -8,15 +8,19 @@
 //! hotkeys and the small bridge that lets a "Hunt" button on the Wiki page
 //! select an Eleon in the local UI.
 
+mod settings;
 mod updater;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl,
     WindowEvent,
@@ -32,6 +36,9 @@ pub(crate) const APP_WEBVIEW: &str = "app";
 const WIKI_WEBVIEW: &str = "wiki";
 const MAIN_WINDOW: &str = "main";
 
+/// Set by "Exit" in the tray menu so the close handler lets the window close.
+static EXITING: AtomicBool = AtomicBool::new(false);
+
 const TYPE_IDS: [&str; 17] = [
     "basic", "flora", "water", "electric", "fire", "earth", "dark", "frost", "air", "martial", "bug",
     "psychic", "metal", "soul", "fairy", "mystic", "toxic",
@@ -42,6 +49,7 @@ const TYPE_IDS: [&str; 17] = [
 enum View {
     Wiki,
     Hunter,
+    Settings,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +126,7 @@ struct RawEntry {
 
 #[derive(Clone, Serialize)]
 struct HuntState {
+    view: View,
     running: bool,
     armed: bool,
     target: Option<String>,
@@ -180,6 +189,7 @@ struct RunningHunt {
 
 struct AppState {
     layout: Mutex<Layout>,
+    settings: Mutex<settings::Settings>,
     ready_target: Mutex<Option<String>>,
     progress: Mutex<HuntProgress>,
     hunt: Mutex<Option<RunningHunt>>,
@@ -192,6 +202,7 @@ impl AppState {
         let progress = self.progress.lock().unwrap().clone_shallow();
         let ready = self.ready_target.lock().unwrap().clone();
         HuntState {
+            view: layout.view,
             running: progress.running,
             armed: ready.is_some() && layout.view == View::Hunter,
             target: progress.target,
@@ -251,7 +262,7 @@ fn apply_layout(app: &AppHandle) {
                 let _ = wiki.set_size(LogicalSize::new(content_width, content_height));
                 let _ = wiki.show();
             }
-            View::Hunter => {
+            View::Hunter | View::Settings => {
                 let _ = wiki.hide();
             }
         }
@@ -543,7 +554,18 @@ fn start_hunt_internal(app: &AppHandle, name: &str) -> Result<(), String> {
         }
     };
 
-    match eleon_core::start(&name, sink) {
+    let options = {
+        let s = app.state::<AppState>().settings.lock().unwrap().clone();
+        eleon_core::HuntOptions {
+            chime: s.chime,
+            chime_volume: s.chime_volume as f32 / 100.0,
+            walk_back: s.walk_back,
+            walk_back_seconds: s.walk_back_minutes as f32 * 60.0,
+            keep_awake: s.keep_awake,
+        }
+    };
+
+    match eleon_core::start_with(&name, sink, options) {
         Ok(control) => {
             let state = app.state::<AppState>();
             *state.hunt.lock().unwrap() = Some(RunningHunt { control });
@@ -590,8 +612,12 @@ fn handle_hotkey_start(app: &AppHandle) {
     if running {
         return;
     }
+    let start_label = state.settings.lock().unwrap().start_key.label.clone();
     if layout.view != View::Hunter {
-        emit_log(app, "F6 works on the Hunter page. Pick an Eleon there first.");
+        emit_log(
+            app,
+            format!("{start_label} works on the Hunter page. Pick an Eleon there first."),
+        );
         return;
     }
     let target = state.ready_target.lock().unwrap().clone();
@@ -601,7 +627,10 @@ fn handle_hotkey_start(app: &AppHandle) {
                 emit_log(app, message);
             }
         }
-        None => emit_log(app, "Select a catchable Eleon first, then press F6."),
+        None => emit_log(
+            app,
+            format!("Select a catchable Eleon first, then press {start_label}."),
+        ),
     }
 }
 
@@ -609,20 +638,24 @@ fn start_hotkey_thread(app: AppHandle) {
     std::thread::Builder::new()
         .name("eleon-hotkeys".to_string())
         .spawn(move || {
-            let mut f6_was = false;
-            let mut f7_was = false;
+            let mut start_was = false;
+            let mut stop_was = false;
             loop {
                 std::thread::sleep(Duration::from_millis(30));
-                let f6 = eleon_core::hotkeys::f6_down();
-                let f7 = eleon_core::hotkeys::f7_down();
-                if f6 && !f6_was {
+                let (start_code, stop_code) = {
+                    let s = app.state::<AppState>().settings.lock().unwrap().clone();
+                    (s.start_key.code, s.stop_key.code)
+                };
+                let start_down = eleon_core::hotkeys::key_down(start_code);
+                let stop_down = eleon_core::hotkeys::key_down(stop_code);
+                if start_down && !start_was {
                     handle_hotkey_start(&app);
                 }
-                if f7 && !f7_was {
+                if stop_down && !stop_was {
                     stop_hunt_internal(&app);
                 }
-                f6_was = f6;
-                f7_was = f7;
+                start_was = start_down;
+                stop_was = stop_down;
             }
         })
         .ok();
@@ -661,21 +694,27 @@ fn set_hunting_ready(app: AppHandle, state: State<AppState>, name: Option<String
     emit_state(&app);
 }
 
-#[tauri::command]
-fn set_view(app: AppHandle, state: State<AppState>, view: View) {
+/// Switch the visible page (used by the sidebar and by the tray menu).
+fn apply_view(app: &AppHandle, view: View) {
     {
+        let state = app.state::<AppState>();
         let mut layout = state.layout.lock().unwrap();
         layout.view = view;
     }
-    request_layout(&app);
+    request_layout(app);
     if let Some(target) = app.get_webview(match view {
         View::Wiki => WIKI_WEBVIEW,
-        View::Hunter => APP_WEBVIEW,
+        View::Hunter | View::Settings => APP_WEBVIEW,
     }) {
         let _ = target.set_focus();
     }
     let _ = app.emit_to(APP_WEBVIEW, "view-changed", ViewChanged { view });
-    emit_state(&app);
+    emit_state(app);
+}
+
+#[tauri::command]
+fn set_view(app: AppHandle, view: View) {
+    apply_view(&app, view);
 }
 
 #[tauri::command]
@@ -764,6 +803,101 @@ fn request_hunt(app: AppHandle, state: State<AppState>, payload: WikiHunt) -> Re
 }
 
 // ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+fn settings_path(app: &AppHandle) -> PathBuf {
+    data_dir(app).join("settings.json")
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> settings::Settings {
+    state.settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    settings: settings::Settings,
+) -> Result<settings::Settings, String> {
+    let clean = settings::sanitize(settings)?;
+    settings::save(&settings_path(&app), &clean)?;
+    *state.settings.lock().unwrap() = clean.clone();
+    let _ = app.emit_to(APP_WEBVIEW, "settings-changed", clean.clone());
+    Ok(clean)
+}
+
+// ---------------------------------------------------------------------------
+// Tray icon
+// ---------------------------------------------------------------------------
+
+/// Bring the main window back from the tray (or from minimized).
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_window(MAIN_WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        request_layout(app);
+    }
+}
+
+/// Tray icon with a right-click menu: Wiki, Hunter, Settings, Edit Eleon
+/// data and Exit. A left click on the icon opens the window.
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let wiki = MenuItem::with_id(app, "tray-wiki", "Wiki", true, None::<&str>)?;
+    let hunter = MenuItem::with_id(app, "tray-hunter", "Hunter", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "tray-settings", "Settings", true, None::<&str>)?;
+    let edit = MenuItem::with_id(app, "tray-edit", "Edit Eleon data", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let exit = MenuItem::with_id(app, "tray-exit", "Exit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&wiki, &hunter, &settings_item, &edit, &sep, &exit])?;
+    let mut builder = TrayIconBuilder::with_id("tray")
+        .tooltip("Eleon Hunter")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-wiki" => {
+                show_main_window(app);
+                apply_view(app, View::Wiki);
+            }
+            "tray-hunter" => {
+                show_main_window(app);
+                apply_view(app, View::Hunter);
+            }
+            "tray-settings" => {
+                show_main_window(app);
+                apply_view(app, View::Settings);
+            }
+            "tray-edit" => {
+                let _ = ensure_data_file(app);
+                open_path(app, &data_dir(app));
+            }
+            "tray-exit" => {
+                EXITING.store(true, Ordering::SeqCst);
+                stop_hunt_internal(app);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Updates
 // ---------------------------------------------------------------------------
 
@@ -792,6 +926,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState {
             layout: Mutex::new(Layout::default()),
+            settings: Mutex::new(settings::Settings::default()),
             ready_target: Mutex::new(None),
             progress: Mutex::new(HuntProgress::default()),
             hunt: Mutex::new(None),
@@ -809,6 +944,8 @@ pub fn run() {
             open_external,
             open_data_folder,
             request_hunt,
+            get_settings,
+            save_settings,
             get_version,
             check_update,
             install_update
@@ -853,17 +990,68 @@ pub fn run() {
             )?;
             let _ = wiki.hide();
 
+            // Load the saved settings and start on the page the user picked.
+            let saved = settings::load(&settings_path(&handle));
+            let start_view = match saved.start_page {
+                settings::StartPage::Wiki => View::Wiki,
+                settings::StartPage::Hunter => View::Hunter,
+            };
+            {
+                let state = app.state::<AppState>();
+                *state.settings.lock().unwrap() = saved;
+                *state.layout.lock().unwrap() = Layout {
+                    view: start_view,
+                    sidebar_open: true,
+                };
+            }
+
+            // Tray icon: a missing icon must not stop the app from starting.
+            if let Err(err) = build_tray(&handle) {
+                eprintln!("Eleon Hunter: the tray icon could not be created: {err}");
+            }
+
             start_layout_thread(handle.clone());
             start_hotkey_thread(handle.clone());
             request_layout(&handle);
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(
-                event,
-                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_)
-            ) {
-                request_layout(window.app_handle());
+            let app = window.app_handle();
+            match event {
+                WindowEvent::Resized(_) => {
+                    // Minimize button -> hide to the tray icon, if enabled.
+                    let minimize_to_tray = app
+                        .state::<AppState>()
+                        .settings
+                        .lock()
+                        .unwrap()
+                        .minimize_to_tray;
+                    if minimize_to_tray
+                        && window.is_minimized().unwrap_or(false)
+                        && window.is_visible().unwrap_or(false)
+                    {
+                        let _ = window.hide();
+                    }
+                    request_layout(app);
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    // X button -> hide to the tray icon, if enabled. The tray's
+                    // Exit item sets EXITING and quits for real.
+                    let close_to_tray = app
+                        .state::<AppState>()
+                        .settings
+                        .lock()
+                        .unwrap()
+                        .close_to_tray;
+                    if close_to_tray && !EXITING.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_) => {
+                    request_layout(app);
+                }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())

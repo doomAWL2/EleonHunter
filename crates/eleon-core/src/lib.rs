@@ -16,24 +16,17 @@ mod engine;
 mod win;
 
 #[cfg(windows)]
-pub use engine::{start, HuntControl, HuntEvent};
+pub use engine::{start, start_with, HuntControl, HuntEvent, HuntOptions};
 
-/// Global F6 / F7 checks used by the app shell.
+/// Global keybind checks used by the app shell. `vk` is a Windows
+/// virtual-key code (for example 0x75 = F6); the user can change it in Settings.
 pub mod hotkeys {
     #[cfg(windows)]
-    pub fn f6_down() -> bool {
-        crate::win::input::f6_down()
-    }
-    #[cfg(windows)]
-    pub fn f7_down() -> bool {
-        crate::win::input::f7_down()
+    pub fn key_down(vk: u32) -> bool {
+        crate::win::input::key_down_vk(vk)
     }
     #[cfg(not(windows))]
-    pub fn f6_down() -> bool {
-        false
-    }
-    #[cfg(not(windows))]
-    pub fn f7_down() -> bool {
+    pub fn key_down(_vk: u32) -> bool {
         false
     }
 }
@@ -41,4 +34,4 @@ pub mod hotkeys {
 #[cfg(not(windows))]
 mod engine_stub;
 #[cfg(not(windows))]
-pub use engine_stub::{start, HuntControl, HuntEvent};
+pub use engine_stub::{start, start_with, HuntControl, HuntEvent, HuntOptions};
