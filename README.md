@@ -53,9 +53,11 @@ Eleon that does not appear in the wild.
 
 ## Quick start (Windows 10 / 11)
 
-1. Download `Eleon Hunter_0.1.0_x64-setup.exe` from the
-   [v0.1.0 release](https://github.com/doomAWL2/EleonHunter/releases/tag/v0.1.0)
-   (or build it yourself, see below).
+1. Get the installer: the v0.1.0 release is a source snapshot, so build it
+   once on your Windows PC (takes a few minutes, see
+   [Build from source](#build-from-source)) and run
+   `src-tauri/target/release/bundle/nsis/Eleon Hunter_0.1.0_x64-setup.exe`.
+   (No prebuilt installer is attached to v0.1.0.)
 2. Start **Eleon Hunter**, open **Hunter**, pick a catchable Eleon.
 3. Start Eleons on Roblox, stand in a grass patch, keep the game in front.
 4. Press **F6** (or click **Play** in the app). Press **F7** (or **Stop**) to
