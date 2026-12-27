@@ -1,5 +1,7 @@
 # Eleon Hunter
 
+**Download page:** <https://doomawl2.github.io/EleonHunter/> — Installer, Portable zip and a link to this source code.
+
 A desktop program for **Eleons** on Roblox that puts the Eleons wiki and a
 catch macro in one window.
 
