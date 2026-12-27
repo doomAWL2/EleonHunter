@@ -1012,7 +1012,13 @@ fn request_hunt(app: AppHandle, state: State<AppState>, payload: WikiHunt) -> Re
 // ---------------------------------------------------------------------------
 
 fn settings_path(app: &AppHandle) -> PathBuf {
-    data_dir(app).join("settings.json")
+    data_dir(app).join(settings::FILE_NAME)
+}
+
+/// The JSON settings file of versions before v0.4.5. It is read once and
+/// moved into `settings.ini`.
+fn legacy_settings_path(app: &AppHandle) -> PathBuf {
+    data_dir(app).join(settings::LEGACY_FILE_NAME)
 }
 
 #[derive(Clone, Serialize)]
@@ -1050,7 +1056,7 @@ fn save_settings(
     let path = settings_path(&app);
     settings::save(&path, &clean)?;
     // Use what the file says now, so the page always shows the saved state.
-    let stored = settings::load(&path);
+    let stored = settings::load(&path, None);
     *state.settings.lock().unwrap() = stored.clone();
     *state.settings_problem.lock().unwrap() = None;
     let _ = app.emit_to(APP_WEBVIEW, "settings-changed", stored.clone());
@@ -1148,10 +1154,97 @@ fn install_update(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// One copy at a time
+// ---------------------------------------------------------------------------
+
+/// Makes sure only one copy of Eleon Hunter runs at a time. A second start
+/// wakes the window of the first copy and leaves, so two hunters can never
+/// fight over the mouse or the settings file.
+#[cfg(target_os = "windows")]
+mod single_instance {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
+    };
+
+    const MUTEX_NAME: &str = "Local\\EleonHunter.SingleInstance";
+    const EVENT_NAME: &str = "Local\\EleonHunter.ShowWindow";
+    static SHOW_EVENT: AtomicIsize = AtomicIsize::new(0);
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// True when this is the only copy of the app. False when another copy
+    /// is already running; that copy is then asked to show its window.
+    pub fn claim() -> bool {
+        let mutex_name = wide(MUTEX_NAME);
+        let event_name = wide(EVENT_NAME);
+        unsafe {
+            let mutex = match CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) {
+                Ok(handle) => handle,
+                // If the check itself fails, let the app start.
+                Err(_) => return true,
+            };
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                let _ = CloseHandle(mutex);
+                if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(event_name.as_ptr())) {
+                    let _ = SetEvent(event);
+                    let _ = CloseHandle(event);
+                }
+                return false;
+            }
+            if let Ok(event) = CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())) {
+                SHOW_EVENT.store(event.0 as isize, Ordering::SeqCst);
+            }
+            // The mutex handle is left open until the process ends, so the
+            // "already running" check stays true for the whole run.
+            let _ = mutex;
+            true
+        }
+    }
+
+    /// Call `show` on a background thread every time a second launch asks
+    /// this copy to show its window.
+    pub fn listen(show: impl Fn() + Send + 'static) {
+        let raw = SHOW_EVENT.load(Ordering::SeqCst);
+        if raw == 0 {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("eleon-single".to_string())
+            .spawn(move || loop {
+                // The raw handle value is sent (the handle stays open for the
+                // whole life of the app), so the closure is Send.
+                let event = HANDLE(raw as *mut std::ffi::c_void);
+                if unsafe { WaitForSingleObject(event, 800) } == WAIT_OBJECT_0 {
+                    show();
+                }
+            });
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod single_instance {
+    pub fn claim() -> bool {
+        true
+    }
+    pub fn listen(_show: impl Fn() + Send + 'static) {}
+}
+
+// ---------------------------------------------------------------------------
 // App setup
 // ---------------------------------------------------------------------------
 
 pub fn run() {
+    // Only one copy of the app at a time: a second start shows the first
+    // copy's window instead of running a second hunter on the same PC.
+    if !single_instance::claim() {
+        return;
+    }
     let app = tauri::Builder::default()
         .manage(AppState {
             layout: Mutex::new(Layout::default()),
@@ -1253,8 +1346,10 @@ pub fn run() {
                 }
             }
 
-            // Load the saved settings and start on the page the user picked.
-            let (saved, settings_problem) = settings::load_checked(&settings_path(&handle));
+            // Load the saved settings (settings.ini; an older settings.json is
+            // moved over once) and start on the page the user picked.
+            let (saved, settings_problem) =
+                settings::load_checked(&settings_path(&handle), Some(&legacy_settings_path(&handle)));
             let start_view = match saved.start_page {
                 settings::StartPage::Wiki => View::Wiki,
                 settings::StartPage::Hunter => View::Hunter,
@@ -1274,6 +1369,8 @@ pub fn run() {
                 eprintln!("Eleon Hunter: the tray icon could not be created: {err}");
             }
 
+            let show_handle = handle.clone();
+            single_instance::listen(move || show_main_window(&show_handle));
             start_layout_thread(handle.clone());
             start_hotkey_thread(handle.clone());
             request_layout(&handle);

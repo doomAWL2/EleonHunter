@@ -1,6 +1,6 @@
 [package]
 name = "eleon-hunter"
-version = "0.4.4"
+version = "0.4.5"
 description = "Eleon Hunter: a wiki browser and catch macro for Eleons on Roblox."
 authors = ["doomAWL2"]
 license = "AGPL-3.0-or-later"
@@ -24,7 +24,7 @@ eleon-core = { path = "../crates/eleon-core" }
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Networking_WinHttp", "Win32_System_Threading"] }
 
 [profile.release]
 codegen-units = 1

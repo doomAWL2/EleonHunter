@@ -1,5 +1,5 @@
 // Settings page: keybinds, tray, hunt options and the update check.
-// Every change saves at once to the backend (`settings.json` in the app data
+// Every change saves at once to the backend (`settings.ini` in the app data
 // folder), so the settings stay through updates and reinstalls.
 import { api } from "./bridge.js";
 
@@ -120,8 +120,13 @@ export function createSettingsPage({ container, onChange }) {
   let saveError = "";
   let saveNote = "";
   let noteTimer = null;
-  // Where the backend keeps settings.json: { path, exists, problem }.
+  // Where the backend keeps settings.ini: { path, exists, problem }.
   let info = null;
+  // Saves run one at a time and always send the newest picked state, so two
+  // quick clicks on different switches cannot undo each other.
+  let wanted = null; // newest settings the user picked, not saved yet
+  let confirmed = null; // last settings the backend confirmed
+  let saving = false;
 
   const view = el("div", "settings-view");
   const head = el("div", "page-head");
@@ -172,23 +177,51 @@ export function createSettingsPage({ container, onChange }) {
     }, 1800);
   }
 
-  async function patch(changes) {
-    const next = { ...current, ...changes };
-    try {
-      const saved = await api.saveSettings(next);
-      current = normalize(saved);
-      saveError = "";
-      if (info) {
-        info.exists = true;
-        info.problem = null;
-      }
-      flashNote("Saved.");
-    } catch (err) {
-      saveError = err && err.message ? err.message : String(err);
-      saveNote = "";
-    }
-    render();
+  // Show the new value at once, then save. On an error the switch goes back
+  // to the last saved value and the error is shown in red.
+  function patch(changes) {
+    wanted = { ...(wanted || current), ...changes };
+    current = wanted;
     if (typeof onChange === "function") onChange(current);
+    render();
+    void saveLoop();
+  }
+
+  async function saveLoop() {
+    if (saving) return;
+    saving = true;
+    try {
+      while (wanted && wanted !== confirmed) {
+        const toSend = wanted;
+        try {
+          const saved = normalize(await api.saveSettings(toSend));
+          confirmed = saved;
+          saveError = "";
+          if (info) {
+            info.exists = true;
+            info.problem = null;
+          }
+          flashNote("Saved.");
+          if (wanted === toSend) {
+            wanted = null;
+            current = saved;
+          }
+        } catch (err) {
+          saveError = err && err.message ? err.message : String(err);
+          saveNote = "";
+          if (wanted === toSend) {
+            // Nothing newer was picked: go back to the last saved state.
+            wanted = null;
+            current = confirmed || normalize(DEFAULT_SETTINGS);
+          }
+        }
+        render();
+        if (typeof onChange === "function") onChange(current);
+      }
+    } finally {
+      saving = false;
+    }
+    if (wanted && wanted !== confirmed) void saveLoop();
   }
 
   // ---------- rows ----------
@@ -498,10 +531,14 @@ export function createSettingsPage({ container, onChange }) {
         Promise.resolve(api.getSettingsInfo ? api.getSettingsInfo() : null).catch(() => null),
       ]);
       current = normalize(saved);
+      confirmed = current;
+      wanted = null;
       info = details && typeof details === "object" ? details : null;
       saveError = info && info.problem ? info.problem : "";
     } catch (err) {
       current = normalize(DEFAULT_SETTINGS);
+      confirmed = current;
+      wanted = null;
       saveError = `Could not load settings: ${err && err.message ? err.message : String(err)}`;
     }
     render();
@@ -520,7 +557,10 @@ export function createSettingsPage({ container, onChange }) {
 
   const onSettingsEvent = (payload) => {
     if (!payload || typeof payload !== "object") return;
-    current = normalize(payload);
+    confirmed = normalize(payload);
+    // Do not overwrite a change the user just made that is still saving.
+    if (saving || wanted) return;
+    current = confirmed;
     render();
     if (typeof onChange === "function") onChange(current);
   };

@@ -10,6 +10,10 @@ pub struct Step {
     pub turn: i32,
 }
 
+/// The walk back replays at most this many seconds of the newest moves, so
+/// a long search can never turn into an endless walk back.
+pub const MAX_UNDO_SECONDS: f32 = 120.0;
+
 #[derive(Default)]
 pub struct Trail {
     steps: Vec<Step>,
@@ -42,6 +46,16 @@ impl Trail {
                     keys: keys.to_vec(),
                     turn,
                 });
+                // Keep only the newest moves (about two minutes at most).
+                let mut total: f32 = self.steps.iter().map(|s| s.seconds).sum();
+                let mut drop = 0;
+                while total > MAX_UNDO_SECONDS && drop + 1 < self.steps.len() {
+                    total -= self.steps[drop].seconds;
+                    drop += 1;
+                }
+                if drop > 0 {
+                    self.steps.drain(..drop);
+                }
             }
         }
         self.mark = Some(now);
@@ -68,6 +82,11 @@ impl Trail {
 
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
+    }
+
+    /// Seconds of movement kept for the walk back (used by tests).
+    pub fn steps_total(&self) -> f32 {
+        self.steps.iter().map(|s| s.seconds).sum()
     }
 }
 
@@ -108,6 +127,23 @@ mod tests {
         assert_eq!(plan[1].keys, vec!['s']);
         assert_eq!(plan[1].turn, -200);
         assert!((plan[1].seconds - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn keeps_only_the_newest_moves() {
+        // Two steps of 100 s each: only the newest one fits in the plan.
+        let t0 = Instant::now();
+        let mut trail = Trail::new();
+        trail.record(t0, &[], 0);
+        trail.record(t0 + Duration::from_secs(100), &['w'], 0);
+        trail.record(t0 + Duration::from_secs(200), &['a'], 0);
+        trail.record(t0 + Duration::from_secs(300), &[], 0);
+        let plan = trail.undo_plan();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].keys, vec!['d']);
+        assert!((plan[0].seconds - 100.0).abs() < 0.01);
+        let total: f32 = trail.steps_total();
+        assert!(total <= MAX_UNDO_SECONDS + 0.01);
     }
 
     #[test]

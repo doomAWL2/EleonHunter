@@ -260,7 +260,7 @@ export function createMock() {
       log("Open data folder is only available in the desktop app.");
     },
     async getSettingsInfo() {
-      return { path: "settings.json (browser preview, saved in localStorage)", exists: true, problem: null };
+      return { path: "settings.ini (browser preview, saved in localStorage)", exists: true, problem: null };
     },
     async getSettings() {
       return JSON.parse(JSON.stringify(settings));
@@ -280,7 +280,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.4.4";
+      return "0.4.5";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -288,14 +288,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.4.4",
-          latest: "0.4.5",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.4.5/EleonHunter-Setup-x64.exe",
+          current: "0.4.5",
+          latest: "0.4.6",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.4.6/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.4.0", latest: "0.4.4", url: null, size: 0, notes: null };
+      return { available: false, current: "0.4.0", latest: "0.4.5", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {

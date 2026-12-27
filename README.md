@@ -27,7 +27,7 @@ catch macro in one window.
 - **Keybinds** — F6 starts and F7 stops by default. Change them in **Settings**:
   click Change, press the new key (for example Numpad 3 or Page Down), then
   press **Confirm** or **Cancel**. The new keys show in the top bar, the
-  Hunter buttons and the notes, and they are saved in `settings.json`, so they
+  Hunter buttons and the notes, and they are saved in `settings.ini`, so they
   stay through updates.
 - **Tray icon** — the minimize button and the X button hide the window to the
   tray (both can be turned off in Settings). Right-click the tray icon for
@@ -60,7 +60,10 @@ sprites from eleonadventure.com.
 2. It watches the screen for the orange **"!"** marker above wild Eleons. When
    it sees one, it walks toward it (turning the camera when nothing is in
    sight) and paces on the spot in the grass when there is nothing to walk to.
-3. When a battle starts it clicks **Run**, then **Yes**.
+3. When a battle starts it clicks **Run**, then **Yes**. If the Yes box does
+   not show up, it clicks **Run** again (up to 8 tries). A one-letter OCR slip
+   on a button word (*Ves* for *Yes*, *Continuo* for *Continue*) still counts,
+   and each button area is read in a few image versions.
 4. It reads the Eleon's name from the *"Are you sure you want to run away
    from ...?"* box. If that text cannot be read, it reads the wild Eleon's
    name from the top-right battle panel instead.
@@ -87,6 +90,7 @@ sprites from eleonadventure.com.
 6. If there was no normal (non-enraged) battle for the time set in Settings
    (5 minutes by default), it walks back along the path it came from to the
    place of the last real encounter and tries again. This can be turned off.
+   The walk back replays at most the newest 2 minutes of moves.
 
 The first battle is ignored for the walk-back timer only when it is a normal
 encounter; enraged encounters do not reset it. The Stop key or **Stop** stops at any
@@ -185,15 +189,32 @@ The **Settings** page (in the sidebar and in the tray menu) has four cards:
   (on/off and 1–30 minutes), and keep the screen awake while hunting.
 - **Updates** — check for updates when Eleon Hunter starts.
 
-Every change saves at once. The settings live in
-`%APPDATA%\com.eleonhunter.app\settings.json`, next to `eleons.json`, so the
-updater never touches them. The Settings page shows this path at the top, and
-the Activity log shows it when the app starts. Each save is read back from
-the file, so a blocked write shows an error instead of silently failing. The
-last good file is kept as `settings.backup.json`. The file is plain JSON and can be deleted to go
-back to the defaults. The tray menu's **Edit Eleon data** opens the same
-folder. You can read or change the settings there by hand while the app is
-closed.
+Every change saves at once to a plain text INI file:
+`%APPDATA%\com.eleonhunter.app\settings.ini`, next to `eleons.json`, so the
+updater never touches it. A `settings.json` from older versions is read once
+and moved into `settings.ini` automatically.
+
+```ini
+[keys]
+start_key=117
+start_label=F6
+
+[hunt]
+chime=true
+chime_volume=70
+```
+
+The Settings page shows this path at the top, and the Activity log shows it
+when the app starts. Each save is written straight to the file and read back,
+so a blocked write shows an error in red with the path instead of silently
+failing. The last good file is kept as `settings.bak.ini`. Missing or mistyped
+lines fall back to the default value. Delete the file to go back to the
+defaults. The tray menu's **Edit Eleon data** opens the same folder. You can
+read or change the settings there by hand while the app is closed.
+
+Only one copy of Eleon Hunter runs at a time. Starting the exe again brings
+the window of the running copy to the front instead of starting a second
+hunter (or a second tray icon).
 
 ## Why this is not malware
 
@@ -272,10 +293,13 @@ Windows-only parts (screen capture, input, OCR, audio) are type-checked with
 | Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
 | Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |
-| Stuck | Small screenshots are compared once per second; no change means it backs off. |
+| Stuck | Small screenshots are compared once per second; no change means it backs off. If it keeps hitting the same wall, it turns the camera and walks another way for a moment. |
 
 The auto-walk never claims to be perfect. If something on screen cannot be
-read, the macro stops and tells you why instead of clicking blindly.
+read, the macro stops and tells you why instead of clicking blindly. A short
+screen capture error (a fullscreen switch, a locked screen) is retried for a
+few seconds before the hunt gives up, and an unexpected error inside the hunt
+releases every key and mouse button.
 
 ## License
 

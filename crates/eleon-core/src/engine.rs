@@ -162,6 +162,11 @@ pub fn start_with(
             if options.keep_awake {
                 power::keep_awake(false);
             }
+            if result.is_err() {
+                // An unexpected error inside the hunt must never leave a key
+                // or mouse button held down.
+                input::release_all();
+            }
             let (found, paused, target, reason) = match result {
                 Ok(done) => done,
                 Err(_) => (
@@ -361,6 +366,23 @@ impl Hunt {
         self.next_wander = Instant::now() + Duration::from_secs_f32(self.rng.between(0.2, 0.5));
     }
 
+    /// Walk somewhere else for a moment when the hunter keeps hitting the
+    /// same wall: turn the camera a random amount and walk forward, then
+    /// carry on with the search.
+    fn scramble(&mut self, image: Option<&Frame>) {
+        let turn = self.rng.between(0.6, 1.6);
+        self.turn_camera(true, turn);
+        self.turn_camera(false, 0.0);
+        let keys = match image {
+            Some(frame) => vision::wander_keys(&vision::grass_scores(frame), GRASS_LEVEL, &mut self.rng),
+            None => Vec::new(),
+        };
+        let keys = if keys.is_empty() { vec!['w'] } else { keys };
+        self.hold(&keys);
+        std::thread::sleep(Duration::from_millis(900 + self.rng.below(900) as u64));
+        self.stop_moving();
+    }
+
     // ---------- screen reading ----------
 
     fn area_rect(&self, area: (f32, f32, f32, f32)) -> (i32, i32, i32, i32) {
@@ -373,24 +395,42 @@ impl Hunt {
         )
     }
 
-    /// OCR a screen area and look for one button word. `invert` prepares the
-    /// image for white lettering (threshold + 2x upscale).
+    /// OCR a screen area and look for one button word ("run", "yes",
+    /// "continue", "no"). The buttons are drawn in several ways and OCR
+    /// slips now and then, so the area is read in a few image versions and a
+    /// one-letter slip on a longer word still counts.
     fn find_word(&self, area: (f32, f32, f32, f32), wanted: &str, invert: bool) -> Option<ocr::Word> {
         let (ax, ay, aw, ah) = self.area_rect(area);
         let raw = screen::capture(ax, ay, aw, ah).ok()?;
-        let prepared = if invert { raw.thresholded(170).upscaled(2) } else { raw };
-        let scale = prepared.width as f32 / aw.max(1) as f32;
-        let words = ocr::words(&prepared).ok()?;
-        for word in words {
-            if ocr::word_is(&word, wanted) {
-                let to_screen = |v: i32| (v as f32 / scale) as i32;
-                return Some(ocr::Word {
-                    text: word.text,
-                    x: ax + to_screen(word.x),
-                    y: ay + to_screen(word.y),
-                    w: to_screen(word.w),
-                    h: to_screen(word.h),
-                });
+        // Windows OCR accepts images up to about 2600 pixels wide.
+        let upscale = raw.width.max(raw.height) * 2 <= 2400;
+        let fit = |f: Frame| if upscale { f.upscaled(2) } else { f };
+        let mut tries: Vec<Frame> = Vec::new();
+        if invert {
+            tries.push(fit(raw.thresholded(170)));
+            tries.push(fit(raw.clone()));
+        } else {
+            tries.push(fit(raw.clone()));
+            tries.push(raw.clone());
+        }
+        tries.push(fit(raw.thresholded(170)));
+        tries.push(fit(raw.thresholded(120)));
+        for prepared in tries {
+            let scale = prepared.width as f32 / aw.max(1) as f32;
+            let Ok(words) = ocr::words(&prepared) else {
+                continue;
+            };
+            for word in words {
+                if ocr::word_like(&word, wanted) {
+                    let to_screen = |v: i32| (v as f32 / scale) as i32;
+                    return Some(ocr::Word {
+                        text: word.text,
+                        x: ax + to_screen(word.x),
+                        y: ay + to_screen(word.y),
+                        w: to_screen(word.w),
+                        h: to_screen(word.h),
+                    });
+                }
             }
         }
         None
@@ -541,6 +581,8 @@ impl Hunt {
         let mut checked = Instant::now() - Duration::from_secs(1);
         let mut before: Option<Vec<i32>> = None;
         let mut since = Instant::now();
+        let mut stuck_runs = 0u32;
+        let mut capture_errors = 0u32;
         loop {
             self.check()?;
             let now = Instant::now();
@@ -569,7 +611,22 @@ impl Hunt {
                 last = Instant::now();
                 continue;
             }
-            let image = screen::full_screen().map_err(|e| self.fail(&e))?;
+            let image = match screen::full_screen() {
+                Ok(frame) => {
+                    capture_errors = 0;
+                    frame
+                }
+                Err(err) => {
+                    // A short capture error (a fullscreen switch, a locked
+                    // screen) must not stop a long hunt.
+                    capture_errors += 1;
+                    if capture_errors >= 40 {
+                        return Err(self.fail(&err));
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+            };
             match vision::find_marker(&image) {
                 Some((marker_x, marker_y)) => {
                     self.turn_camera(false, 0.0);
@@ -586,11 +643,22 @@ impl Hunt {
                             .map(|b| vision::mean_abs_diff(b, &after) < STUCK_LEVEL)
                             .unwrap_or(false);
                         if still {
-                            self.log("Looks stuck, backing off.");
-                            let back = vision::towards(1.0 - marker_x, 1.0 - marker_y);
-                            self.hold(&back);
-                            std::thread::sleep(Duration::from_millis(600));
-                            self.hold(&[]);
+                            stuck_runs += 1;
+                            if stuck_runs >= 4 {
+                                // The same wall again and again: go another way
+                                // for a moment so the hunt never locks up.
+                                self.log("Stuck on the way to a marker. Trying another way.");
+                                self.scramble(Some(&image));
+                                stuck_runs = 0;
+                            } else {
+                                self.log("Looks stuck, backing off.");
+                                let back = vision::towards(1.0 - marker_x, 1.0 - marker_y);
+                                self.hold(&back);
+                                std::thread::sleep(Duration::from_millis(600));
+                                self.hold(&[]);
+                            }
+                        } else {
+                            stuck_runs = 0;
                         }
                         before = None;
                     }
@@ -662,7 +730,7 @@ impl Hunt {
     }
 
     fn click_continue(&mut self, mut cont: ocr::Word) -> Result<bool, Halt> {
-        for _ in 0..8 {
+        for _ in 0..12 {
             std::thread::sleep(Duration::from_millis(600));
             self.press(cont.x, cont.y)?;
             std::thread::sleep(Duration::from_millis(1200));
@@ -688,7 +756,7 @@ impl Hunt {
         let mut enraged = self.panel_says_enraged();
         for attempt in 0..6 {
             let mut yes = None;
-            for _ in 0..5 {
+            for retry in 0..8 {
                 self.check()?;
                 if let Some(button) = run.take() {
                     self.press(button.x, button.y)?;
@@ -696,6 +764,9 @@ impl Hunt {
                 yes = self.wait_word(YES_AREA, "yes", 2.5)?;
                 if yes.is_some() {
                     break;
+                }
+                if retry >= 1 {
+                    self.log("The Yes box did not show yet, trying the Run button again.");
                 }
                 run = self.find_run();
             }
@@ -770,8 +841,10 @@ impl Hunt {
                 self.last_normal = Instant::now();
                 self.trail.clear(Instant::now());
             }
-            let (_, score) = self.closest_target(&name);
-            self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
+            if !name.is_empty() {
+                let (_, score) = self.closest_target(&name);
+                self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
+            }
             if name.is_empty() {
                 let message =
                     "Couldn't read the name after several tries. Paused with the box open — check the screen.";
@@ -846,6 +919,19 @@ impl Hunt {
                     return Ok(BattleEnd::Escaped);
                 }
                 return Err(self.fail("Continue wouldn't click. Stopping."));
+            }
+            if run.is_none() {
+                // Nothing came up after Yes: the click may have missed or the
+                // game lagged. If the box is still open, press Yes again.
+                if let Some(again) = self.wait_word(YES_AREA, "yes", 1.0)? {
+                    self.press(again.x, again.y)?;
+                    std::thread::sleep(Duration::from_secs(2));
+                    if let Some(found) = self.find_continue() {
+                        if self.click_continue(found)? {
+                            return Ok(BattleEnd::Escaped);
+                        }
+                    }
+                }
             }
         }
         Err(self.fail("Couldn't get out of the battle. Stopping."))

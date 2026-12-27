@@ -95,6 +95,20 @@ pub fn word_is(word: &Word, wanted: &str) -> bool {
     letters(&word.text) == wanted
 }
 
+/// Like [`word_is`], but also accepts a one-letter OCR slip on longer button
+/// words ("Ves" for "Yes", "Continuo" for "Continue"), so a small misread
+/// does not stop the hunt.
+pub fn word_like(word: &Word, wanted: &str) -> bool {
+    if word_is(word, wanted) {
+        return true;
+    }
+    let read = letters(&word.text);
+    if wanted.len() < 3 || read.is_empty() || read.len() > wanted.len() + 2 {
+        return false;
+    }
+    crate::name::distance(&read, wanted) <= 1
+}
+
 /// Join the text of several OCR words with spaces.
 pub fn join_text(words: &[Word]) -> String {
     words

@@ -71,6 +71,16 @@ fn scan_code(key: char) -> Option<u16> {
     }
 }
 
+/// Let go of every key and mouse button the hunter can press. Used when a
+/// hunt ends in an unexpected way, so nothing stays held down.
+pub fn release_all() {
+    for key in ['w', 'a', 's', 'd', ' '] {
+        key_up(key);
+    }
+    left_up();
+    right_up();
+}
+
 /// Press and release a key once (used by anti-AFK to Jump).
 pub fn tap_key(key: char) {
     key_down(key);
