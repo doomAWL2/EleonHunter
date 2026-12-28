@@ -71,7 +71,16 @@ sprites from eleonadventure.com.
    (or the Start key, F6 by default).
 2. It watches the screen for the orange **"!"** marker above wild Eleons. When
    it sees one, it walks toward it (turning the camera when nothing is in
-   sight) and paces on the spot in the grass when there is nothing to walk to.
+   sight).
+   - **Clock / countdown markers:** a little clock or countdown (3, 2, 1 or a
+     clock icon) over the grass shows how long until that spot turns into a
+     **"!"**. The hunter walks to it too and waits there for the **"!"** to
+     appear. A real **"!"** always comes first.
+   - **Stays in the grass patch:** when there is nothing to walk to, it paces
+     with short steps and rests. It only steps where the ground is green, the
+     camera turns only while it stands still, and after a few seconds it walks
+     back along its own steps to the spot it came from. So it does not wander
+     out of the patch or into a portal.
 3. When a battle starts it clicks **Run**, then **Yes**. If the Yes box does
    not show up, it clicks **Run** again (up to 8 tries). A one-letter OCR slip
    on a button word (*Ves* for *Yes*, *Continuo* for *Continue*) still counts,
@@ -80,8 +89,8 @@ sprites from eleonadventure.com.
    from ...?"* box. If that text cannot be read, it reads the wild Eleon's
    name from the top-right battle panel instead.
    - **Not your target:** it clicks **Yes**, clicks **Continue**, waits for the
-     cooldown (about 3.5 seconds) while doing random WASD movements so the game
-     does not mark you as away, and starts again. The hunter knows the name of
+     cooldown (about 3.5 seconds) with short pacing steps on the grass so the
+     game does not mark you as away, and starts again. The hunter knows the name of
      every catchable Eleon in your data file, so another Eleon that looks a bit
      like a target (for example **Merringe** and **Serrukey**) counts as “not
      your target” and is run from.
@@ -297,8 +306,9 @@ app.
 cargo test --manifest-path crates/eleon-core/Cargo.toml
 ```
 
-The pure parts (name matching, walk-back trail, "!" marker detection, grass
-detection, chime synthesis) have unit tests and run on any platform. The
+The pure parts (name matching, walk-back trail, "!" marker detection, clock /
+countdown detection, grass detection, chime synthesis) have unit tests and run
+on any platform. The
 Windows-only parts (screen capture, input, OCR, audio) are type-checked with
 `cargo check --target x86_64-pc-windows-msvc`.
 
@@ -307,7 +317,9 @@ Windows-only parts (screen capture, input, OCR, audio) are type-checked with
 | Thing | How |
 |-------|-----|
 | "!" marker | Orange colour blobs in the game view; a tall bar with a small dot under it. |
-| Grass | Green pixels with edge texture, checked in 8 directions around the character. |
+| Clock / countdown | A small white (or orange) clock or digit floating over green ground in the play area of the screen. White text, the HUD, tiny flowers and the player do not count. It is followed like the "!" while that spot is coming back. |
+| Grass | Green ground (short or tall), checked in 8 directions around the character, near and a bit further out. Stone, purple walls, tan paths, water and flowers do not count. |
+| Stay in the patch | Pacing is short steps with rests, on green ground only; the camera turns only while standing still. Every few seconds the hunter replays its steps backwards to the spot it came from. |
 | Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
 | Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |

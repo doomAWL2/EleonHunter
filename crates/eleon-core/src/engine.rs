@@ -16,8 +16,14 @@ pub const COOLDOWN: f32 = 3.5; // seconds of moving around between battles
 pub const VOLUME: f32 = 0.7; // chime volume, 0 to 1
 pub const STUCK_LEVEL: f32 = 2.0; // raise if it keeps walking into walls
 pub const NO_ENCOUNTER_LIMIT: f32 = 300.0; // seconds without a real battle before walking back
-pub const GRASS_LEVEL: f32 = 0.2; // higher = fussier about what counts as grass
+pub const GRASS_LEVEL: f32 = 0.3; // higher = fussier about what counts as grass
 pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
+/// Seconds of pacing before the hunter walks back to the spot it came from.
+pub const HOME_LEASH: f32 = 5.0;
+/// Seconds to walk to and wait at a clock marker before looking elsewhere.
+pub const TIMER_WAIT: f32 = 8.0;
+/// Seconds to leave a clock marker alone after that wait ran out.
+pub const TIMER_REST: f32 = 10.0;
 /// How many times the name is read again before the hunt pauses.
 pub const NAME_TRIES: u32 = 4;
 
@@ -200,6 +206,15 @@ struct Hunt {
     encounters: u32,
     last_normal: Instant,
     next_wander: Instant,
+    /// When the keys of the current short pacing step are let go.
+    pace_stop: Option<Instant>,
+    /// Time of the last reset of the walk-back trail (the spot to stay near).
+    home_at: Instant,
+    /// Until when a clock marker is walked to and waited at.
+    timer_until: Option<Instant>,
+    /// Until when clock markers are left alone.
+    timer_ignore_until: Instant,
+    timer_logged: bool,
     /// Last time the user touched the keyboard or mouse.
     last_user: Instant,
     /// Last time the anti-AFK Jump was pressed.
@@ -225,6 +240,11 @@ impl Hunt {
             encounters: 0,
             last_normal: now,
             next_wander: now,
+            pace_stop: None,
+            home_at: now,
+            timer_until: None,
+            timer_ignore_until: now,
+            timer_logged: false,
             last_user: now,
             last_afk: now,
             seen_input: input::last_input_tick(),
@@ -349,37 +369,65 @@ impl Hunt {
     }
 
     fn stop_moving(&mut self) {
+        self.pace_stop = None;
         self.hold(&[]);
         self.turn_camera(false, 0.0);
     }
 
-    /// Pacing on the spot: random WASD steps, biased back into the grass.
-    fn wander(&mut self, image: Option<&Frame>) {
-        let keys = match image {
-            Some(frame) => {
-                let scores = vision::grass_scores(frame);
-                vision::wander_keys(&scores, GRASS_LEVEL, &mut self.rng)
+    /// Let go of the keys of a pacing step when its short time is over.
+    fn end_pace(&mut self, now: Instant) {
+        if let Some(stop) = self.pace_stop {
+            if now >= stop {
+                self.hold(&[]);
+                self.pace_stop = None;
             }
-            None => vec![*self.rng.pick(&['w', 'a', 's', 'd']).unwrap()],
-        };
-        self.hold(&keys);
-        self.next_wander = Instant::now() + Duration::from_secs_f32(self.rng.between(0.2, 0.5));
+        }
     }
 
-    /// Walk somewhere else for a moment when the hunter keeps hitting the
-    /// same wall: turn the camera a random amount and walk forward, then
-    /// carry on with the search.
-    fn scramble(&mut self, image: Option<&Frame>) {
-        let turn = self.rng.between(0.6, 1.6);
-        self.turn_camera(true, turn);
-        self.turn_camera(false, 0.0);
+    /// Anchor the spot to stay near: forget the trail walked so far.
+    fn clear_home(&mut self) {
+        let now = Instant::now();
+        self.trail.clear(now);
+        self.home_at = now;
+    }
+
+    /// Pacing on the spot: short grass-gated steps with pauses between, so
+    /// the hunter stays in the same patch instead of walking off.
+    fn wander(&mut self, image: Option<&Frame>) {
+        let now = Instant::now();
         let keys = match image {
             Some(frame) => vision::wander_keys(&vision::grass_scores(frame), GRASS_LEVEL, &mut self.rng),
             None => Vec::new(),
         };
-        let keys = if keys.is_empty() { vec!['w'] } else { keys };
+        if keys.is_empty() {
+            // No grass to step on: stand still and look around.
+            self.hold(&[]);
+            self.pace_stop = None;
+            self.next_wander = now + Duration::from_secs_f32(self.rng.between(0.5, 1.0));
+            return;
+        }
         self.hold(&keys);
-        std::thread::sleep(Duration::from_millis(900 + self.rng.below(900) as u64));
+        let tap = self.rng.between(0.10, 0.22);
+        self.pace_stop = Some(now + Duration::from_secs_f32(tap));
+        self.next_wander = now + Duration::from_secs_f32(tap + self.rng.between(0.35, 0.85));
+    }
+
+    /// Walk somewhere else for a moment when the hunter keeps hitting the
+    /// same wall: turn the camera a random amount and step onto grass for a
+    /// short moment, then carry on with the search.
+    fn scramble(&mut self) {
+        let turn = self.rng.between(0.6, 1.6);
+        self.turn_camera(true, turn);
+        self.turn_camera(false, 0.0);
+        let frame = screen::full_screen().ok();
+        let keys = match frame.as_ref() {
+            Some(f) => vision::wander_keys(&vision::grass_scores(f), GRASS_LEVEL, &mut self.rng),
+            None => Vec::new(),
+        };
+        if !keys.is_empty() {
+            self.hold(&keys);
+            std::thread::sleep(Duration::from_millis(500 + self.rng.below(400) as u64));
+        }
         self.stop_moving();
     }
 
@@ -627,13 +675,53 @@ impl Hunt {
                     continue;
                 }
             };
-            match vision::find_marker(&image) {
-                Some((marker_x, marker_y)) => {
+            // A real "!" first; if there is none, a clock or countdown over
+            // the grass shows a spot that is about to become an "!".
+            let marker = vision::find_marker(&image);
+            let timer = if marker.is_none() && now >= self.timer_ignore_until {
+                vision::find_timer(&image)
+            } else {
+                None
+            };
+            let target: Option<(f32, f32, bool)> = match (marker, timer) {
+                (Some((x, y)), _) => Some((x, y, false)),
+                (None, Some((x, y))) => {
+                    if self.timer_until.is_none() {
+                        self.timer_until = Some(now + Duration::from_secs_f32(TIMER_WAIT));
+                        if !self.timer_logged {
+                            self.timer_logged = true;
+                            self.log("Saw a clock marker over the grass. Walking to it and waiting for the !.");
+                        }
+                    }
+                    if self.timer_until.map(|t| now < t).unwrap_or(false) {
+                        Some((x, y, true))
+                    } else {
+                        // Waited long enough: look elsewhere for a while.
+                        self.timer_until = None;
+                        self.timer_ignore_until = now + Duration::from_secs_f32(TIMER_REST);
+                        seen = now - Duration::from_secs(10);
+                        None
+                    }
+                }
+                (None, None) => {
+                    self.timer_until = None;
+                    None
+                }
+            };
+            match target {
+                Some((marker_x, marker_y, is_timer)) => {
+                    if !is_timer {
+                        self.timer_until = None;
+                    }
                     self.turn_camera(false, 0.0);
+                    self.pace_stop = None;
                     keys = vision::towards(marker_x, marker_y);
                     seen = now;
                     self.hold(&keys);
-                    if before.is_none() {
+                    if keys.is_empty() {
+                        // Standing on the spot: wait for the battle box or "!".
+                        before = None;
+                    } else if before.is_none() {
                         before = Some(vision::thumbnail(&image));
                         since = now;
                     } else if now.duration_since(since).as_secs_f32() > 1.0 {
@@ -647,8 +735,12 @@ impl Hunt {
                             if stuck_runs >= 4 {
                                 // The same wall again and again: go another way
                                 // for a moment so the hunt never locks up.
-                                self.log("Stuck on the way to a marker. Trying another way.");
-                                self.scramble(Some(&image));
+                                if is_timer {
+                                    self.log("Stuck on the way to a clock marker. Trying another way.");
+                                } else {
+                                    self.log("Stuck on the way to a marker. Trying another way.");
+                                }
+                                self.scramble();
                                 stuck_runs = 0;
                             } else {
                                 self.log("Looks stuck, backing off.");
@@ -665,14 +757,36 @@ impl Hunt {
                 }
                 None => {
                     if now.duration_since(seen).as_secs_f32() < 0.5 {
-                        // Keep going if the "!" is hidden for a moment.
+                        // Keep going if the marker is hidden for a moment.
                         self.hold(&keys);
                     } else {
                         before = None;
-                        if now >= self.next_wander {
-                            self.wander(Some(&image));
+                        if self.pace_stop.is_none() {
+                            // Let go of the keys used to walk toward a lost marker.
+                            self.hold(&[]);
                         }
-                        self.turn_camera(true, passed);
+                        self.end_pace(now);
+                        if self.pace_stop.is_none() {
+                            // Stay in the area: after a few seconds of pacing
+                            // walk the trail back to the spot we came from.
+                            if now.duration_since(self.home_at).as_secs_f32() >= HOME_LEASH {
+                                if let Some(run) = self.go_back()? {
+                                    return Ok(run);
+                                }
+                                self.home_at = Instant::now();
+                                self.next_wander = Instant::now()
+                                    + Duration::from_secs_f32(self.rng.between(0.3, 0.8));
+                                continue;
+                            }
+                            if now >= self.next_wander {
+                                self.wander(Some(&image));
+                            }
+                        }
+                        if self.pace_stop.is_none() {
+                            // Turn the camera only while standing still, so a
+                            // step goes straight and stays in the grass.
+                            self.turn_camera(true, passed);
+                        }
                     }
                 }
             }
@@ -708,18 +822,19 @@ impl Hunt {
             }
         }
         self.stop_moving();
-        self.trail.clear(Instant::now());
+        self.clear_home();
         Ok(None)
     }
 
-    /// Random WASD pacing for the encounter cooldown.
+    /// Short WASD pacing with rests for the encounter cooldown.
     fn cooldown(&mut self) -> Result<(), Halt> {
         let end = Instant::now() + Duration::from_secs_f32(COOLDOWN);
         while Instant::now() < end {
             self.check()?;
             let now = Instant::now();
             self.anti_afk(now);
-            if now >= self.next_wander {
+            self.end_pace(now);
+            if self.pace_stop.is_none() && now >= self.next_wander {
                 let frame = screen::full_screen().ok();
                 self.wander(frame.as_ref());
             }
@@ -839,7 +954,7 @@ impl Hunt {
             if attempt == 0 && !name.is_empty() && !enraged {
                 // This is a normal encounter: remember this spot to come back to.
                 self.last_normal = Instant::now();
-                self.trail.clear(Instant::now());
+                self.clear_home();
             }
             if !name.is_empty() {
                 let (_, score) = self.closest_target(&name);
@@ -950,7 +1065,7 @@ impl Hunt {
     /// Hunt until a target is found, the user stops it, or something fails.
     fn run(&mut self) -> (bool, bool, String, String) {
         self.last_normal = Instant::now();
-        self.trail.clear(Instant::now());
+        self.clear_home();
         self.log(&format!(
             "Hunting {}. Stand in the grass and keep the game in front.",
             self.targets.join(", ")

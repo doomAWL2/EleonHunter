@@ -131,9 +131,23 @@ fn is_orange(r: u8, g: u8, b: u8) -> bool {
     (10.0..=46.0).contains(&h) && s >= 180.0 && v >= 180.0
 }
 
-fn is_green(r: u8, g: u8, b: u8) -> bool {
+/// Green ground (grass, both tall and short). Purple stone, tan paths, water
+/// and flowers do not count.
+fn is_grass_color(r: u8, g: u8, b: u8) -> bool {
     let (h, s, v) = hsv(r, g, b);
-    (70.0..=220.0).contains(&h) && s >= 60.0 && (10.0..=230.0).contains(&v)
+    (65.0..=165.0).contains(&h) && s >= 65.0 && v >= 25.0
+}
+
+/// White (a clock or countdown digit) or orange (a countdown digit drawn in
+/// the same colour as the "!" marker).
+fn is_timer_color(r: u8, g: u8, b: u8) -> bool {
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    if mn >= 175 && mx - mn <= 55 {
+        return true;
+    }
+    let (h, s, v) = hsv(r, g, b);
+    (6.0..=48.0).contains(&h) && s >= 140.0 && v >= 160.0
 }
 
 struct Blob {
@@ -239,79 +253,32 @@ pub fn find_marker(frame: &Frame) -> Option<(f32, f32)> {
     best.map(|(x, y, _)| (x, y))
 }
 
-/// How grassy each of the eight ways looks, near and a bit further out (0..1).
+/// How grassy the ground looks in each of the eight ways around the
+/// character (0..1), checked near the feet and a bit further out.
 pub fn grass_scores(frame: &Frame) -> [f32; 8] {
     let small = frame.resized(960, 540);
     let (w, h) = (small.width, small.height);
     if w < 8 || h < 8 {
         return [0.0; 8];
     }
-    // Luminance gradient -> "blades".
-    let mut lum = vec![0i32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            lum[y * w + x] = small.luminance(x, y) as i32;
-        }
-    }
-    let mut blade = vec![false; w * h];
-    for y in 1..h - 1 {
-        for x in 1..w - 1 {
-            let i = y * w + x;
-            let gx = (lum[i - w + 1] + 2 * lum[i + 1] + lum[i + w + 1])
-                - (lum[i - w - 1] + 2 * lum[i - 1] + lum[i + w - 1]);
-            let gy = (lum[i + w - 1] + 2 * lum[i + w] + lum[i + w + 1])
-                - (lum[i - w - 1] + 2 * lum[i - w] + lum[i - w + 1]);
-            if gx.abs() + gy.abs() > 150 {
-                blade[i] = true;
-            }
-        }
-    }
-    // Dilate the blades by 2 pixels so thin edges count as grass texture.
-    let mut dilated = vec![false; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            if !blade[y * w + x] {
-                continue;
-            }
-            let y0 = y.saturating_sub(2);
-            let y1 = (y + 2).min(h - 1);
-            let x0 = x.saturating_sub(2);
-            let x1 = (x + 2).min(w - 1);
-            for yy in y0..=y1 {
-                for xx in x0..=x1 {
-                    dilated[yy * w + xx] = true;
-                }
-            }
-        }
-    }
-    // Grass = blade texture AND green colour.
-    let mut grass = vec![0u32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            if !dilated[y * w + x] {
-                continue;
-            }
-            let (r, g, b) = small.pixel(x, y);
-            if is_green(r, g, b) {
-                grass[y * w + x] = 1;
-            }
-        }
-    }
-    // Summed-area table for fast rectangle sums.
+    // Summed-area table of green ground pixels for fast rectangle sums.
     let sw = w + 1;
     let mut sat = vec![0u32; sw * (h + 1)];
     for y in 0..h {
         let mut row = 0u32;
         for x in 0..w {
-            row += grass[y * w + x];
+            let (r, g, b) = small.pixel(x, y);
+            if is_grass_color(r, g, b) {
+                row += 1;
+            }
             sat[(y + 1) * sw + x + 1] = sat[y * sw + x + 1] + row;
         }
     }
-    let rect_mean = |x0: i32, y0: i32, x1: i32, y1: i32| -> f32 {
-        let x0 = x0.clamp(0, w as i32) as usize;
-        let y0 = y0.clamp(0, h as i32) as usize;
-        let x1 = x1.clamp(0, w as i32) as usize;
-        let y1 = y1.clamp(0, h as i32) as usize;
+    let rect_mean = |x0: f32, y0: f32, x1: f32, y1: f32| -> f32 {
+        let x0 = ((x0 * w as f32).round() as i32).clamp(0, w as i32) as usize;
+        let y0 = ((y0 * h as f32).round() as i32).clamp(0, h as i32) as usize;
+        let x1 = ((x1 * w as f32).round() as i32).clamp(0, w as i32) as usize;
+        let y1 = ((y1 * h as f32).round() as i32).clamp(0, h as i32) as usize;
         if x1 <= x0 || y1 <= y0 {
             return 0.0;
         }
@@ -321,17 +288,138 @@ pub fn grass_scores(frame: &Frame) -> [f32; 8] {
 
     let mut scores = [0f32; 8];
     for (i, (right, down)) in WAYS.iter().enumerate() {
-        let len = ((right * right + down * down) as f32).sqrt();
+        let (r, d) = (*right as f32, *down as f32);
         let mut lowest = f32::MAX;
         for reach in [1.0f32, 1.5] {
-            let cx = (480.0 + right.clone() as f32 / len * 140.0 * reach) as i32;
-            let cy = (270.0 + down.clone() as f32 / len * 95.0 * reach) as i32;
-            let mean = rect_mean(cx - 40, cy - 30, cx + 40, cy + 30);
-            lowest = lowest.min(mean);
+            // The far check is skipped toward the camera, where the party
+            // HUD sits at the bottom of the screen.
+            if reach > 1.0 && d > 0.0 {
+                continue;
+            }
+            let cx = 0.50 + r * 0.155 * reach;
+            let cy = 0.52 + d * 0.125 * reach;
+            lowest = lowest.min(rect_mean(cx - 0.045, cy - 0.035, cx + 0.045, cy + 0.035));
         }
         scores[i] = lowest;
     }
     scores
+}
+
+/// Find a small clock or countdown marker over the grass: the marker that
+/// shows how long until a wild Eleon spot turns back into an "!". Returns
+/// the ground point under the closest one as fractions of the screen, or None.
+pub fn find_timer(frame: &Frame) -> Option<(f32, f32)> {
+    let small = frame.resized(960, 540);
+    let (w, h) = (small.width, small.height);
+    if w < 8 || h < 8 {
+        return None;
+    }
+    let hf = h as f32;
+    let (min_h, max_h) = (0.022 * hf, 0.060 * hf);
+    let (min_w, max_w) = (0.012 * hf, 0.075 * hf);
+    // White or orange pixels in the play area only (not the top bar, the
+    // bottom HUD or the top corner panels).
+    let mut mask = vec![false; w * h];
+    for y in 0..h {
+        let fy = y as f32 / hf;
+        if !(0.12..=0.60).contains(&fy) {
+            continue;
+        }
+        for x in 0..w {
+            let fx = x as f32 / w as f32;
+            if !(0.06..=0.94).contains(&fx) {
+                continue;
+            }
+            if fy < 0.26 && (fx < 0.18 || fx > 0.78) {
+                continue;
+            }
+            let (r, g, b) = small.pixel(x, y);
+            if is_timer_color(r, g, b) {
+                mask[y * w + x] = true;
+            }
+        }
+    }
+    // Connected components (8-neighbourhood) with an explicit stack.
+    let mut seen = vec![false; w * h];
+    let mut best: Option<(f32, f32, f32)> = None;
+    let mut stack: Vec<usize> = Vec::new();
+    for start in 0..w * h {
+        if !mask[start] || seen[start] {
+            continue;
+        }
+        stack.push(start);
+        seen[start] = true;
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (w, 0usize, h, 0usize);
+        let mut count = 0u32;
+        while let Some(idx) = stack.pop() {
+            let x = idx % w;
+            let y = idx / w;
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            count += 1;
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    let ni = ny as usize * w + nx as usize;
+                    if mask[ni] && !seen[ni] {
+                        seen[ni] = true;
+                        stack.push(ni);
+                    }
+                }
+            }
+        }
+        if count < 20 {
+            continue;
+        }
+        let bw = (max_x - min_x + 1) as f32;
+        let bh = (max_y - min_y + 1) as f32;
+        let aspect = bw / bh;
+        if bh < min_h || bh > max_h || bw < min_w || bw > max_w {
+            continue;
+        }
+        if !(0.30..=1.8).contains(&aspect) {
+            continue;
+        }
+        let fill = (count as f32) / (bw * bh);
+        // A clock or digit is a solid little shape, not a ragged edge of
+        // other white game art (clothes, banners).
+        if fill < 0.22 || (aspect > 0.55 && fill < 0.35) {
+            continue;
+        }
+        // It must float over grass: the ground right under it is green.
+        let y0 = max_y + 1;
+        let y1 = (max_y + 1 + (bh as usize * 3) / 2).min(h);
+        let (mut green, mut total) = (0u32, 0u32);
+        for yy in y0..y1 {
+            for xx in min_x..=max_x {
+                total += 1;
+                let (r, g, b) = small.pixel(xx, yy);
+                if is_grass_color(r, g, b) {
+                    green += 1;
+                }
+            }
+        }
+        if total == 0 || (green as f32) / (total as f32) < 0.45 {
+            continue;
+        }
+        let fx = (min_x + max_x) as f32 / 2.0 / w as f32;
+        let fy = (min_y + max_y) as f32 / 2.0 / hf;
+        let dist = (fx - 0.5).powi(2) + (fy - 0.5).powi(2);
+        if best.map(|b| dist < b.2).unwrap_or(true) {
+            let ground = ((max_y + 1) as f32 + 0.8 * bh) / hf;
+            best = Some((fx, ground, dist));
+        }
+    }
+    best.map(|(x, y, _)| (x, y))
 }
 
 /// Keys that walk from the middle of the screen toward (x, y), diagonals included.
@@ -349,39 +437,45 @@ pub fn towards(x: f32, y: f32) -> Vec<char> {
     keys
 }
 
-/// Pick movement keys for pacing on the spot, preferring grass.
+/// Pick movement keys for pacing on the spot, staying inside the grass.
+/// Returns no keys when there is no grass to step on, so the hunter waits
+/// instead of walking off the patch.
 pub fn wander_keys(scores: &[f32; 8], grass_level: f32, rng: &mut Rng) -> Vec<char> {
+    let best = scores.iter().copied().fold(0.0f32, f32::max);
+    if best < grass_level {
+        return Vec::new();
+    }
+    // Only use ways with good grass (not the thin edge of the patch).
+    let keep = (best * 0.6).max(grass_level);
     let grassy: Vec<(i32, i32)> = WAYS
         .iter()
         .zip(scores.iter())
-        .filter(|(_, score)| **score >= grass_level)
+        .filter(|(_, score)| **score >= keep)
         .map(|(way, _)| *way)
         .collect();
     let right: i32 = grassy.iter().map(|w| w.0).sum();
     let down: i32 = grassy.iter().map(|w| w.1).sum();
     if grassy.len() <= 5 && (right != 0 || down != 0) {
-        // Clearly at an edge of the patch: step back in.
+        // Near an edge of the patch: step back toward the thick grass.
         return towards(0.5 + right as f32 / 16.0, 0.5 + down as f32 / 9.0);
     }
-    // Random direction, mostly staying inside grass. One step is undone by the
+    if grassy.is_empty() {
+        return Vec::new();
+    }
+    // Random direction from the best grass ways. One step is undone by the
     // next random step, and the timing is random, so no pattern forms.
-    if !grassy.is_empty() && rng.below(4) != 0 {
-        let (r, d) = *rng.pick(&grassy).unwrap();
-        let horizontal = if d == 0 {
-            true
-        } else if r == 0 {
-            false
-        } else {
-            rng.below(2) == 0
-        };
-        if horizontal {
-            vec![if r >= 0 { 'd' } else { 'a' }]
-        } else {
-            vec![if d >= 0 { 's' } else { 'w' }]
-        }
+    let (r, d) = *rng.pick(&grassy).unwrap();
+    let horizontal = if d == 0 {
+        true
+    } else if r == 0 {
+        false
     } else {
-        let keys = ['w', 'a', 's', 'd'];
-        vec![*rng.pick(&keys).unwrap()]
+        rng.below(2) == 0
+    };
+    if horizontal {
+        vec![if r >= 0 { 'd' } else { 'a' }]
+    } else {
+        vec![if d >= 0 { 's' } else { 'w' }]
     }
 }
 
@@ -475,32 +569,71 @@ mod tests {
     }
 
     #[test]
-    fn grass_scores_need_green_and_edges() {
-        // flat green: colour is right but there is no blade texture
-        let flat = filled(960, 540, 40, 130, 50);
-        for score in grass_scores(&flat) {
-            assert_eq!(score, 0.0);
+    fn grass_scores_need_green_ground() {
+        // Flat green ground counts as grass, blades or not.
+        let lawn = filled(960, 540, 65, 175, 60);
+        for score in grass_scores(&lawn) {
+            assert!(score > 0.9, "lawn score {score}");
         }
-        // green with vertical dark blades everywhere
-        let mut grass = filled(960, 540, 40, 130, 50);
+        // Tall grass with blades counts as well.
+        let mut grass = filled(960, 540, 60, 160, 50);
         for y in 0..540 {
             for x in (0..960).step_by(6) {
-                fill_rect(&mut grass, x, y, x + 2, y + 1, 15, 45, 20);
+                fill_rect(&mut grass, x, y, x + 2, y + 1, 20, 60, 25);
             }
         }
         for score in grass_scores(&grass) {
-            assert!(score > 0.2, "grass score {score}");
+            assert!(score > 0.5, "grass score {score}");
         }
-        // grey with blades everywhere is not grass
-        let mut concrete = filled(960, 540, 120, 120, 120);
-        for y in 0..540 {
-            for x in (0..960).step_by(6) {
-                fill_rect(&mut concrete, x, y, x + 2, y + 1, 40, 40, 40);
+        // Grey stone and purple walls are not grass.
+        let concrete = filled(960, 540, 120, 120, 120);
+        let wall = filled(960, 540, 120, 80, 160);
+        let path = filled(960, 540, 185, 156, 76);
+        for frame in [&concrete, &wall, &path] {
+            for score in grass_scores(frame) {
+                assert_eq!(score, 0.0);
             }
         }
-        for score in grass_scores(&concrete) {
-            assert_eq!(score, 0.0);
-        }
+        // Grass on the right only: the right side scores, the left does not.
+        let mut edge = filled(960, 540, 120, 80, 160);
+        fill_rect(&mut edge, 480, 0, 960, 540, 65, 175, 60);
+        let scores = grass_scores(&edge);
+        assert!(scores[2] > 0.5, "right {}", scores[2]);
+        assert!(scores[6] < 0.1, "left {}", scores[6]);
+    }
+
+    #[test]
+    fn finds_clock_over_grass() {
+        // Green ground with a small white clock floating over it.
+        let mut f = filled(960, 540, 65, 175, 60);
+        fill_rect(&mut f, 596, 236, 620, 260, 240, 240, 240);
+        let timer = find_timer(&f).expect("timer");
+        assert!((timer.0 - 608.0 / 960.0).abs() < 0.02, "x {}", timer.0);
+        assert!(timer.1 > 260.0 / 540.0, "y {}", timer.1);
+        // A small orange digit (a countdown) is also a timer.
+        let mut g = filled(960, 540, 65, 175, 60);
+        fill_rect(&mut g, 400, 190, 412, 216, 255, 140, 0);
+        assert!(find_timer(&g).is_some());
+    }
+
+    #[test]
+    fn ignores_other_white_and_orange_blobs() {
+        // Over grey stone, not grass.
+        let mut stone = filled(960, 540, 120, 120, 120);
+        fill_rect(&mut stone, 596, 236, 620, 260, 240, 240, 240);
+        assert!(find_timer(&stone).is_none());
+        // Tiny white flower.
+        let mut flower = filled(960, 540, 65, 175, 60);
+        fill_rect(&mut flower, 600, 236, 607, 243, 240, 240, 240);
+        assert!(find_timer(&flower).is_none());
+        // Player hair: big white blob over the character, not grass below.
+        let mut hair = filled(960, 540, 65, 175, 60);
+        fill_rect(&mut hair, 420, 250, 540, 340, 240, 240, 240);
+        assert!(find_timer(&hair).is_none());
+        // White UI text in the top right corner panel.
+        let mut ui = filled(960, 540, 65, 175, 60);
+        fill_rect(&mut ui, 820, 100, 844, 124, 240, 240, 240);
+        assert!(find_timer(&ui).is_none());
     }
 
     #[test]
@@ -520,8 +653,16 @@ mod tests {
         scores[2] = 0.9; // only right looks grassy
         let keys = wander_keys(&scores, 0.2, &mut rng);
         assert_eq!(keys, vec!['d']);
+        // No grass anywhere: stand still, never step blindly.
         let none = [0f32; 8];
-        let keys = wander_keys(&none, 0.2, &mut rng);
+        assert!(wander_keys(&none, 0.2, &mut rng).is_empty());
+        // Only weak grass at the very edge: also stay still.
+        let mut weak = [0f32; 8];
+        weak[0] = 0.1;
+        assert!(wander_keys(&weak, 0.2, &mut rng).is_empty());
+        // Grass all around: one step in some direction.
+        let all = [0.9f32; 8];
+        let keys = wander_keys(&all, 0.2, &mut rng);
         assert_eq!(keys.len(), 1);
         assert!("wasd".contains(keys[0]));
     }
