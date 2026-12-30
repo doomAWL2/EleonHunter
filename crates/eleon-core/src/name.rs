@@ -214,7 +214,7 @@ pub fn name_from_panel(words: &[&str]) -> String {
         let n = normalize(word);
         // Short bits like "lv", "lvl", "hp" or a split-off part of a name
         // must not count as the Eleon name.
-        if n.len() < 4 || matches!(n.as_str(), "enraged" | "level" | "wild") {
+        if n.len() < 4 || matches!(n.as_str(), "enraged" | "shiny" | "level" | "wild") {
             continue;
         }
         if !found.contains(&n) {
@@ -231,6 +231,26 @@ pub fn name_from_panel(words: &[&str]) -> String {
 /// True when the OCR text of the top-right panel says the Eleon is enraged.
 pub fn says_enraged(text: &str) -> bool {
     normalize(text).contains("enrage")
+}
+
+/// True when the OCR text says the Eleon is shiny.
+pub fn says_shiny(text: &str) -> bool {
+    normalize(text).contains("shiny")
+}
+
+/// Strip the "Enraged" and "Shiny" labels from a name read from the battle
+/// box or panel. Returns `(name, shiny, enraged)`.
+pub fn strip_labels(read: &str) -> (String, bool, bool) {
+    let norm = normalize(read);
+    let shiny = norm.contains("shiny");
+    let enraged = norm.contains("enrage");
+    let mut name = norm;
+    for label in ["enraged", "enrage", "shiny"] {
+        if name.contains(label) {
+            name = name.replace(label, "");
+        }
+    }
+    (name, shiny, enraged)
 }
 
 #[cfg(test)]
@@ -404,5 +424,28 @@ mod tests {
     fn enraged_detection() {
         assert!(says_enraged("Enraged Puppetear Lv 40"));
         assert!(!says_enraged("Puppetear Lv 40"));
+    }
+
+    #[test]
+    fn shiny_detection_and_labels() {
+        assert!(says_shiny("Shiny Puppetear Lv 40"));
+        assert!(!says_shiny("Puppetear Lv 40"));
+        assert_eq!(
+            strip_labels("Shiny Puppetear"),
+            ("puppetear".to_string(), true, false)
+        );
+        assert_eq!(
+            strip_labels("Run away from Enraged Shiny Cocoonome?"),
+            ("runawayfromcocoonome".to_string(), true, true)
+        );
+        assert_eq!(
+            strip_labels("Cocoonome"),
+            ("cocoonome".to_string(), false, false)
+        );
+        // The panel name must not take "Shiny" as the Eleon name.
+        assert_eq!(
+            name_from_panel(&["Shiny", "Cocoonome", "Lv.14"]),
+            "cocoonome"
+        );
     }
 }

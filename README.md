@@ -17,6 +17,24 @@ catch macro in one window.
   **Pick up to 4 Eleons at once** as targets: click a card to add it, click it
   again (or press × in the Targets list) to take it out. The hunt stops for
   any of them.
+- **Saved routes and route recorder** — on the Hunter page, **Walking** can be
+  **In the grass** (the normal pacing) or **Saved route**. Press **Record
+  route**, walk the path yourself in Roblox (WASD and the mouse; hold the
+  right mouse button to turn the camera), then press **Stop recording**, give
+  the route a name and press **Save route**. The hunter then walks that route
+  in a loop and still stops for **!** and clock markers. Routes are saved in
+  `routes.json` (up to 30); pick one in the list, or press **Delete** to remove
+  it.
+- **Shiny protection** — when the wild Eleon's name says **Shiny**, the hunt
+  stops with the chime and keeps the battle box open for you, even if the
+  Eleon is not one of your targets. This can be turned off in Settings.
+- **Discord alerts** — in Settings you can paste a Discord webhook URL and
+  turn on **Send hunt reports to Discord**. Then a short message goes to that
+  channel when a hunt starts and when it ends (found, shiny, paused or
+  stopped), with the targets, encounter count and hunt time. **Test webhook**
+  sends one message right away.
+- **Save log** — the **Save log** button above the Activity log writes the log
+  to `eleon-hunter-log-*.txt` in the app data folder and shows the full path.
 - **Hunt stats and past hunts** — a small always-on-top bar over the game
   shows the time, encounters, encounters per hour and the targets while a hunt
   runs. Every finished hunt (found, stopped or paused) is saved in
@@ -44,9 +62,11 @@ catch macro in one window.
   Eleon data** and **Exit**; left-click opens the window.
 - **Settings page** — keybinds, tray behavior, the start page, the chime and its
   volume, walk-back on/off and minutes, keep the screen awake while hunting,
-  pause when not sure what it found, anti-AFK Jump on/off and minutes, **also
-  stop for these rarities** (Common, Rare, Legendary, Mythical), the stats
-  overlay on/off, and the update check on start. Every change saves by itself.
+  pause when not sure what it found, anti-AFK Jump on/off and minutes, **stop
+  and alert on shiny Eleons** (on by default), **also stop for these rarities**
+  (Common, Rare, Legendary, Mythical), Discord alerts (on/off and webhook
+  URL), the stats overlay on/off, and the update check on start. Every change
+  saves by itself.
   The page reads the settings file again every time it opens, shows
   `· saved HH:MM:SS` next to the file path, and **Reset to defaults** puts
   every setting back.
@@ -81,6 +101,12 @@ sprites from eleonadventure.com.
      camera turns only while it stands still, and after a few seconds it walks
      back along its own steps to the spot it came from. So it does not wander
      out of the patch or into a portal.
+   - **Saved route instead:** with **Walking** set to **Saved route**, the
+     hunter walks the saved steps in order and starts again at the first step
+     after the last one. It still chases **!** and clock markers; after that
+     battle it starts the current route step again. If the route was recorded
+     while you were facing another way, press the Start key facing the same way
+     as when you recorded it.
 3. When a battle starts it clicks **Run**, then **Yes**. If the Yes box does
    not show up, it clicks **Run** again (up to 8 tries). A one-letter OCR slip
    on a button word (*Ves* for *Yes*, *Continuo* for *Continue*) still counts,
@@ -97,6 +123,11 @@ sprites from eleonadventure.com.
    - **Your target** (any of the picked Eleons, and any Eleon with a rarity
      chosen under **Also stop for these rarities**): it clicks **No** (so the
      box stays open for you), plays the chime, and stops the macro.
+   - **Shiny** (the name starts with *Shiny*, for example *Shiny Puppetear*,
+     or the battle panel shows *Shiny*): with **Stop and alert on shiny
+     Eleons** on (default), it is treated as a target: it clicks **No**, plays
+     the chime and stops, even if the Eleon is not one of your targets. The
+     log shows `SHINY <name>!`. Enraged Eleons are still run from.
    - **Not sure** (the name could not be read, has 1–2 letters, or is only a
      few letters off a target and does not match any other Eleon in your data
      file, or is at least 45% like a target while matching no other Eleon):
@@ -115,7 +146,9 @@ sprites from eleonadventure.com.
 
 The first battle is ignored for the walk-back timer only when it is a normal
 encounter; enraged encounters do not reset it. The Stop key or **Stop** stops at any
-time. The macro releases every key and mouse button when it stops.
+time. The macro releases every key and mouse button when it stops. When
+Discord alerts are on, the app sends a start message and one end message
+(found, shiny, paused or stopped).
 
 Only catchable Eleons can be selected, so you cannot start the hunter for an
 Eleon that does not appear in the wild.
@@ -200,7 +233,7 @@ Eleon Hunter has its own updater; you do not need to download anything again.
 
 ## Settings
 
-The **Settings** page (in the sidebar and in the tray menu) has four cards:
+The **Settings** page (in the sidebar and in the tray menu) has five cards:
 
 - **Keybinds** — **Start hunt** (F6) and **Stop hunt** (F7). Click **Change**,
   press the key you want, then press **Confirm** (or **Cancel**). Esc, F11,
@@ -209,7 +242,13 @@ The **Settings** page (in the sidebar and in the tray menu) has four cards:
 - **Window and tray** — minimize to tray, close button hides to tray, and the
   page to open on start (Hunter or Wiki).
 - **Hunting** — chime on or off, chime volume, walk back after no encounter
-  (on/off and 1–30 minutes), and keep the screen awake while hunting.
+  (on/off and 1–30 minutes), pause when not sure, anti-AFK Jump, **stop and
+  alert on shiny Eleons** (on by default), **also stop for these rarities**,
+  and keep the screen awake while hunting.
+- **Discord alerts** — send hunt reports on or off, the webhook URL with
+  **Save URL** and **Test webhook**. Only Discord webhook links
+  (`https://discord.com/api/webhooks/…`) are saved. In Discord: Edit Channel,
+  Integrations, Webhooks, New Webhook, Copy Webhook URL.
 - **Updates** — check for updates when Eleon Hunter starts.
 
 Every change saves at once to a plain text INI file:
@@ -225,6 +264,11 @@ start_label=F6
 [hunt]
 chime=true
 chime_volume=70
+shiny_alert=true
+
+[alerts]
+discord_alerts=false
+discord_webhook=
 ```
 
 The Settings page shows this path and the file's save time at the top, and
@@ -251,16 +295,22 @@ boring on purpose:
 - **Readable source.** Rust and plain JavaScript. No obfuscated code, no packed
   executable, no embedded binary blobs or base64 screenshots.
 - **Small, visible network use.** No analytics, no telemetry, no hidden
-  requests. The app talks to the network in three places only: the wiki
+  requests. The app talks to the network in four places only: the wiki
   webview loading eleonadventure.com (with its fonts/ads, like a normal
   browser), the Hunter loading the sprite images linked in `eleons.json` from
-  eleonadventure.com, and the updater: it asks GitHub for the latest release
-  of this repository, and only accepts a setup file whose link starts with
-  `https://github.com/doomAWL2/EleonHunter/releases/download/`. The UI font is
-  bundled in the app.
+  eleonadventure.com, the updater: it asks GitHub for the latest release of
+  this repository, and only accepts a setup file whose link starts with
+  `https://github.com/doomAWL2/EleonHunter/releases/download/`, and, only when
+  you turn on Discord alerts and save a webhook URL, the hunt reports to that
+  Discord webhook (`discord.com`, `discordapp.com`, `canary.discord.com` or
+  `ptb.discord.com`). No other site gets a request. The UI font is bundled in
+  the app.
 - **No files touched outside the app's own data folder and the temp folder.**
-  It reads and writes `eleons.json` in its data folder; the updater saves the
-  setup file to `%TEMP%\EleonHunter-Setup-x64.exe` and runs it.
+  It reads and writes `eleons.json`, `routes.json` and the saved
+  `eleon-hunter-log-*.txt` logs in its data folder; the updater saves the setup
+  file to `%TEMP%\EleonHunter-Setup-x64.exe` and runs it. Route recording uses
+  Windows Raw Input to read WASD keys and mouse movement while you walk; it
+  only runs between **Record route** and **Stop recording**.
 - **Normal input only.** It sends ordinary keyboard and mouse input
   (`SendInput`) and reads the screen pixels with GDI and Windows OCR.
 - **Narrow permissions.** The remote wiki page may call exactly one command,
@@ -296,7 +346,8 @@ app.
 | `src/`, `index.html` | Local UI: top bar, sidebar, Hunter page, type icons (SVG), mock bridge for the browser preview. |
 | `src-tauri/src/lib.rs` | Window, the two webviews (local UI + live wiki), layout, F6/F7 hotkeys, commands, catalog loading. |
 | `src-tauri/src/wiki.js` | Script injected into the live wiki page: reads the current Eleon and adds the Hunt button only when the page shows a wild location. |
-| `crates/eleon-core/src/` | Macro core: `engine.rs` (hunt loop), `vision.rs` (pixel checks), `name.rs` (name matching), `trail.rs` (walk-back), `sound.rs` (chime), `win/` (screen capture, input, OCR, audio). |
+| `crates/eleon-core/src/` | Macro core: `engine.rs` (hunt loop), `vision.rs` (pixel checks), `name.rs` (name matching and shiny labels), `route.rs` (route steps), `trail.rs` (walk-back), `sound.rs` (chime), `win/` (screen capture, input, OCR, audio, `recorder.rs` Raw Input route recorder). |
+| `src-tauri/src/routes.rs`, `webhook.rs` | Saved routes file (`routes.json`) and the Discord webhook sender (WinHTTP in the Windows build). |
 | `src-tauri/data/eleons.json` | Starter catalog copied to the app data folder on first start. |
 | `scripts/make_icons.py` | Generates the app icons (no image libraries needed). |
 
@@ -306,10 +357,12 @@ app.
 cargo test --manifest-path crates/eleon-core/Cargo.toml
 ```
 
-The pure parts (name matching, walk-back trail, "!" marker detection, clock /
-countdown detection, grass detection, chime synthesis) have unit tests and run
-on any platform. The
-Windows-only parts (screen capture, input, OCR, audio) are type-checked with
+The pure parts (name matching and shiny labels, route cleaning, walk-back
+trail, "!" marker detection, clock / countdown detection, grass detection,
+chime synthesis, saved route file, webhook URL check and message text) have
+unit tests and run on any platform. The
+Windows-only parts (screen capture, input, OCR, audio, Raw Input route
+recorder, WinHTTP webhook POST) are type-checked with
 `cargo check --target x86_64-pc-windows-msvc`.
 
 ## How the macro finds things
@@ -323,6 +376,8 @@ Windows-only parts (screen capture, input, OCR, audio) are type-checked with
 | Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
 | Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |
+| Shiny | The word *Shiny* before the name (in the run-away box or the top-right battle panel); the target match uses the name without *Shiny*. |
+| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The hunter replays them with the same key and mouse input it uses for walking. |
 | Stuck | Small screenshots are compared once per second; no change means it backs off. If it keeps hitting the same wall, it turns the camera and walks another way for a moment. |
 
 The auto-walk never claims to be perfect. If something on screen cannot be

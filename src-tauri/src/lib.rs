@@ -8,8 +8,10 @@
 //! hotkeys and the small bridge that lets a "Hunt" button on the Wiki page
 //! select an Eleon in the local UI.
 
+mod routes;
 mod settings;
 mod updater;
+mod webhook;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,6 +247,10 @@ struct AppState {
     ready_targets: Mutex<Vec<String>>,
     progress: Mutex<HuntProgress>,
     hunt: Mutex<Option<RunningHunt>>,
+    /// Saved routes and the walking choice (routes.json).
+    routes: Mutex<routes::RoutesFile>,
+    /// A finished recording waiting for a name and Save.
+    pending_route: Mutex<Vec<eleon_core::route::RouteStep>>,
     layout_tx: Mutex<Option<Sender<()>>>,
 }
 
@@ -672,6 +678,26 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     }
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
 
+    if eleon_core::recording_status().recording {
+        return Err("Stop recording the route first.".to_string());
+    }
+
+    // Saved route mode: the steps of the picked route. Grass mode paces in the
+    // grass as before.
+    let route_pick: Option<(String, Vec<eleon_core::route::RouteStep>)> = {
+        let state = app.state::<AppState>();
+        let file = state.routes.lock().unwrap();
+        if file.mode == "route" {
+            let steps = file.selected_steps();
+            if steps.is_empty() {
+                return Err("Pick a saved route first, or switch back to In the grass.".to_string());
+            }
+            Some((file.selected.clone(), steps))
+        } else {
+            None
+        }
+    };
+
     // Every catchable Eleon from the local catalog: the hunter uses the whole
     // list to tell another Eleon (for example Merringe) from a misread of a
     // target. "Stop at any Eleon of this rarity" adds the chosen rarities to
@@ -720,6 +746,10 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
 
     let sink_app = app.clone();
     let record_targets = picked.clone();
+    let alert_url = webhook_target(&settings);
+    let alert_sink = alert_url.clone();
+    let alert_targets = picked.clone();
+    let alert_route = route_pick.as_ref().map(|(name, _)| name.clone());
     let sink = move |event: eleon_core::HuntEvent| match event {
         eleon_core::HuntEvent::Log(line) => emit_log(&sink_app, line),
         eleon_core::HuntEvent::Encounters(count) => {
@@ -754,11 +784,20 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
             };
             *state.hunt.lock().unwrap() = None;
 
+            // Discord report for the end of the hunt (found, shiny, paused or stopped).
+            let seconds = now_ms().saturating_sub(started_at) / 1000;
+            if let Some(url) = alert_sink.clone() {
+                let text = webhook::finished_text(found, paused, &target, &reason, encounters, seconds);
+                std::thread::spawn(move || {
+                    let _ = webhook::send(&url, &text);
+                });
+            }
+
             // Save the finished hunt to hunts.json (newest first).
             let record = HuntRecord {
                 targets: record_targets.clone(),
                 started_at,
-                seconds: now_ms().saturating_sub(started_at) / 1000,
+                seconds,
                 encounters,
                 found,
                 paused,
@@ -788,9 +827,15 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
         pause_unclear: settings.pause_unclear,
         anti_afk: settings.anti_afk,
         anti_afk_seconds: settings.anti_afk_minutes as f32 * 60.0,
+        shiny_alert: settings.shiny_alert,
+        route: route_pick
+            .as_ref()
+            .map(|(_, steps)| steps.clone())
+            .unwrap_or_default(),
         known_names: known,
     };
 
+    let start_alert_url = alert_url.clone();
     match eleon_core::start_with(&combined, sink, options) {
         Ok(control) => {
             {
@@ -798,6 +843,12 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
                 *state.hunt.lock().unwrap() = Some(RunningHunt { control });
             }
             show_overlay(app, true);
+            if let Some(url) = start_alert_url {
+                let text = webhook::started_text(&alert_targets, alert_route.as_deref());
+                std::thread::spawn(move || {
+                    let _ = webhook::send(&url, &text);
+                });
+            }
             Ok(())
         }
         Err(message) => {
@@ -814,11 +865,18 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
 }
 
 fn title_case(name: &str) -> String {
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
+    // Every word starts with a capital, so "shiny puppetear" shows as
+    // "Shiny Puppetear" in the window title and in the past hunts list.
+    name.split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn stop_hunt_internal(app: &AppHandle) {
@@ -1075,6 +1133,184 @@ fn request_hunt(app: AppHandle, state: State<AppState>, payload: WikiHunt) -> Re
     let _ = app.emit_to(APP_WEBVIEW, "hunt-request", entry);
     emit_state(&app);
     Ok(())
+}
+
+/// The webhook to send hunt reports to, when Discord alerts are on and the
+/// saved link is a real Discord webhook.
+fn webhook_target(settings: &settings::Settings) -> Option<String> {
+    if !settings.discord_alerts {
+        return None;
+    }
+    let url = settings.discord_webhook.trim();
+    if webhook::valid_url(url) {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routes and the activity log
+// ---------------------------------------------------------------------------
+
+fn routes_path(app: &AppHandle) -> PathBuf {
+    data_dir(app).join(routes::FILE_NAME)
+}
+
+/// Tell the page about the new routes list and return it.
+fn emit_routes(app: &AppHandle) -> routes::RoutesView {
+    let view = app.state::<AppState>().routes.lock().unwrap().view();
+    let _ = app.emit_to(APP_WEBVIEW, "routes-changed", view.clone());
+    view
+}
+
+/// Save routes.json, keep the new list in memory, and tell the page.
+fn store_routes(app: &AppHandle, next: routes::RoutesFile) -> Result<routes::RoutesView, String> {
+    routes::save(&routes_path(app), &next)?;
+    *app.state::<AppState>().routes.lock().unwrap() = next;
+    Ok(emit_routes(app))
+}
+
+#[tauri::command]
+fn get_routes(state: State<AppState>) -> routes::RoutesView {
+    state.routes.lock().unwrap().view()
+}
+
+#[tauri::command]
+fn start_recording(state: State<AppState>) -> Result<(), String> {
+    if state.progress.lock().unwrap().running {
+        return Err("Stop the hunt before you record a route.".to_string());
+    }
+    eleon_core::start_recording()?;
+    state.pending_route.lock().unwrap().clear();
+    Ok(())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecView {
+    recording: bool,
+    seconds: f32,
+    steps: u32,
+}
+
+#[tauri::command]
+fn get_recording() -> RecView {
+    let status = eleon_core::recording_status();
+    RecView {
+        recording: status.recording,
+        seconds: (status.seconds * 10.0).round() / 10.0,
+        steps: status.steps,
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingRoute {
+    seconds: f32,
+    steps: usize,
+}
+
+/// Stop the recorder and keep the steps until they get a name or are thrown
+/// away. Says so when nothing was walked.
+#[tauri::command]
+fn stop_recording(state: State<AppState>) -> Result<PendingRoute, String> {
+    let raw = eleon_core::take_recording();
+    let steps = eleon_core::route::clean_steps(&raw);
+    let seconds = eleon_core::route::total_seconds(&steps);
+    if steps.is_empty() || seconds < 0.2 {
+        state.pending_route.lock().unwrap().clear();
+        return Err("Nothing was recorded. Press Record route, walk in Roblox (hold the right mouse button to turn the camera), then stop.".to_string());
+    }
+    let count = steps.len();
+    *state.pending_route.lock().unwrap() = steps;
+    Ok(PendingRoute {
+        seconds: (seconds * 10.0).round() / 10.0,
+        steps: count,
+    })
+}
+
+#[tauri::command]
+fn save_recording(app: AppHandle, state: State<AppState>, name: String) -> Result<routes::RoutesView, String> {
+    let steps = state.pending_route.lock().unwrap().clone();
+    if steps.is_empty() {
+        return Err("Record a route first, then save it.".to_string());
+    }
+    let next = {
+        let file = state.routes.lock().unwrap();
+        routes::add_route(&file, &name, &steps, now_ms())?
+    };
+    let view = store_routes(&app, next)?;
+    state.pending_route.lock().unwrap().clear();
+    Ok(view)
+}
+
+#[tauri::command]
+fn cancel_recording(state: State<AppState>) {
+    eleon_core::cancel_recording();
+    state.pending_route.lock().unwrap().clear();
+}
+
+#[tauri::command]
+fn delete_route(app: AppHandle, state: State<AppState>, name: String) -> Result<routes::RoutesView, String> {
+    let next = routes::remove_route(&state.routes.lock().unwrap(), &name);
+    store_routes(&app, next)
+}
+
+#[tauri::command]
+fn select_route(
+    app: AppHandle,
+    state: State<AppState>,
+    mode: String,
+    name: String,
+) -> Result<routes::RoutesView, String> {
+    let next = routes::select(&state.routes.lock().unwrap(), &mode, &name)?;
+    store_routes(&app, next)
+}
+
+fn log_stamp() -> String {
+    #[cfg(windows)]
+    {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        format!("{}", now_ms() / 1000)
+    }
+}
+
+/// Write the Activity log to a text file in the app data folder. Returns the
+/// path of the file so the page can show it.
+#[tauri::command]
+fn save_log(app: AppHandle, text: String) -> Result<String, String> {
+    let dir = data_dir(&app);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the app data folder: {e}"))?;
+    let path = dir.join(format!("eleon-hunter-log-{}.txt", log_stamp()));
+    let lines: String = text.chars().filter(|c| *c != '\r').take(200_000).collect();
+    let mut out = format!("Eleon Hunter v{} activity log\n\n", updater::current_version());
+    out.push_str(&lines);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    std::fs::write(&path, out).map_err(|e| format!("Could not save the log: {e}"))?;
+    Ok(path.display().to_string())
+}
+
+/// Send a test message to a Discord webhook URL from the Settings page.
+#[tauri::command]
+async fn test_webhook(url: String) -> Result<String, String> {
+    let url = url.trim().to_string();
+    if !webhook::valid_url(&url) {
+        return Err("Paste a Discord webhook URL first (Edit Channel, Integrations, Webhooks).".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || webhook::send(&url, &webhook::test_text()))
+        .await
+        .map_err(|e| format!("The webhook test did not finish: {e}"))??;
+    Ok("Test message sent. Check the Discord channel.".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -1334,6 +1570,8 @@ pub fn run() {
             ready_targets: Mutex::new(Vec::new()),
             progress: Mutex::new(HuntProgress::default()),
             hunt: Mutex::new(None),
+            routes: Mutex::new(routes::RoutesFile::default()),
+            pending_route: Mutex::new(Vec::new()),
             layout_tx: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
@@ -1357,7 +1595,17 @@ pub fn run() {
             save_settings,
             get_version,
             check_update,
-            install_update
+            install_update,
+            get_routes,
+            start_recording,
+            get_recording,
+            stop_recording,
+            save_recording,
+            cancel_recording,
+            delete_route,
+            select_route,
+            save_log,
+            test_webhook
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -1437,10 +1685,12 @@ pub fn run() {
                 settings::StartPage::Wiki => View::Wiki,
                 settings::StartPage::Hunter => View::Hunter,
             };
+            let saved_routes = routes::load(&routes_path(&handle));
             {
                 let state = app.state::<AppState>();
                 *state.settings.lock().unwrap() = saved;
                 *state.settings_problem.lock().unwrap() = settings_problem;
+                *state.routes.lock().unwrap() = saved_routes;
                 *state.layout.lock().unwrap() = Layout {
                     view: start_view,
                     sidebar_open: true,

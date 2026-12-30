@@ -63,6 +63,12 @@ pub struct Settings {
     pub anti_afk: bool,
     /// Minutes without user input before the anti-AFK Jump press.
     pub anti_afk_minutes: u32,
+    /// Stop and chime when a Shiny Eleon shows up, even if it is not a target.
+    pub shiny_alert: bool,
+    /// Send hunt reports and alerts to a Discord webhook.
+    pub discord_alerts: bool,
+    /// The Discord webhook URL (empty when alerts are off).
+    pub discord_webhook: String,
     /// Rarities (lowercase ids) that also stop the hunt.
     pub rarity_targets: Vec<String>,
     /// Show the small stats bar over the game while hunting.
@@ -92,6 +98,9 @@ impl Default for Settings {
             pause_unclear: true,
             anti_afk: true,
             anti_afk_minutes: 5,
+            shiny_alert: true,
+            discord_alerts: false,
+            discord_webhook: String::new(),
             rarity_targets: Vec::new(),
             overlay: true,
         }
@@ -168,6 +177,14 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
     settings.chime_volume = settings.chime_volume.min(100);
     settings.walk_back_minutes = settings.walk_back_minutes.clamp(1, 30);
     settings.anti_afk_minutes = settings.anti_afk_minutes.clamp(1, 15);
+    // A Discord webhook URL: empty (alerts off / no URL yet) or a real
+    // Discord webhook link. Anything else is refused so a typo cannot send
+    // messages to some other place.
+    let link: String = settings.discord_webhook.trim().chars().take(300).collect();
+    if !link.is_empty() && !crate::webhook::valid_url(&link) {
+        return Err("That is not a Discord webhook URL. In Discord: Edit Channel, Integrations, Webhooks, Copy Webhook URL.".to_string());
+    }
+    settings.discord_webhook = link;
     let mut rarities: Vec<String> = Vec::new();
     for raw in &settings.rarity_targets {
         let id = raw.trim().to_ascii_lowercase();
@@ -223,8 +240,13 @@ pub fn to_ini(settings: &Settings) -> String {
     out.push_str(&format!("pause_unclear={}\n", yes_no(settings.pause_unclear)));
     out.push_str(&format!("anti_afk={}\n", yes_no(settings.anti_afk)));
     out.push_str(&format!("anti_afk_minutes={}\n", settings.anti_afk_minutes));
+    out.push_str(&format!("shiny_alert={}\n", yes_no(settings.shiny_alert)));
     out.push_str(&format!("rarity_targets={}\n", settings.rarity_targets.join(",")));
     out.push_str(&format!("overlay={}\n", yes_no(settings.overlay)));
+
+    out.push_str("\n[alerts]\n");
+    out.push_str(&format!("discord_alerts={}\n", yes_no(settings.discord_alerts)));
+    out.push_str(&format!("discord_webhook={}\n", settings.discord_webhook));
 
     out.push_str("\n[updates]\n");
     out.push_str(&format!("check_updates={}\n", yes_no(settings.check_updates)));
@@ -284,6 +306,9 @@ pub fn from_ini(text: &str) -> Settings {
             "pause_unclear" => s.pause_unclear = parse_bool(value, d.pause_unclear),
             "anti_afk" => s.anti_afk = parse_bool(value, d.anti_afk),
             "anti_afk_minutes" => s.anti_afk_minutes = parse_number(value, d.anti_afk_minutes),
+            "shiny_alert" => s.shiny_alert = parse_bool(value, d.shiny_alert),
+            "discord_alerts" => s.discord_alerts = parse_bool(value, d.discord_alerts),
+            "discord_webhook" => s.discord_webhook = value.to_string(),
             "rarity_targets" => {
                 s.rarity_targets = value
                     .split([',', ' '])
@@ -437,6 +462,9 @@ mod tests {
         s.pause_unclear = false;
         s.anti_afk = false;
         s.anti_afk_minutes = 9;
+        s.shiny_alert = false;
+        s.discord_alerts = true;
+        s.discord_webhook = "https://discord.com/api/webhooks/42/abc_DEF-123".to_string();
         s.rarity_targets = vec!["rare".to_string(), "mythical".to_string()];
         s.overlay = false;
         let text = to_ini(&sanitize(s.clone()).unwrap());
@@ -450,8 +478,24 @@ mod tests {
         assert!(!back.walk_back && back.walk_back_minutes == 12);
         assert!(!back.keep_awake && !back.pause_unclear);
         assert!(!back.anti_afk && back.anti_afk_minutes == 9);
+        assert!(!back.shiny_alert && back.discord_alerts);
+        assert_eq!(back.discord_webhook, "https://discord.com/api/webhooks/42/abc_DEF-123");
         assert_eq!(back.rarity_targets, vec!["rare".to_string(), "mythical".to_string()]);
         assert!(!back.overlay);
+    }
+
+    #[test]
+    fn webhook_url_is_checked_on_save() {
+        let mut s = Settings::default();
+        s.discord_webhook = "https://example.com/hook".to_string();
+        assert!(sanitize(s.clone()).is_err());
+        s.discord_webhook = "  https://discord.com/api/webhooks/42/abc_DEF-123  ".to_string();
+        let clean = sanitize(s).unwrap();
+        assert_eq!(clean.discord_webhook, "https://discord.com/api/webhooks/42/abc_DEF-123");
+        // An empty link is fine (alerts on but no URL yet).
+        let mut s = Settings::default();
+        s.discord_webhook = String::new();
+        assert!(sanitize(s).is_ok());
     }
 
     #[test]

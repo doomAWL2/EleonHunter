@@ -1915,3 +1915,115 @@ body[data-view="wiki"] .wiki-tools {
   color: #ffffff;
   box-shadow: 0 0 0 1px var(--rt);
 }
+
+/* ------------------------------------------------------------------ */
+/* Saved routes (Hunter panel) and Discord webhook settings            */
+/* ------------------------------------------------------------------ */
+.route-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(7, 11, 22, 0.4);
+}
+.route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.route-state {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-2);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.route-seg {
+  width: 100%;
+}
+.route-seg .seg {
+  flex: 1;
+}
+.route-seg.disabled {
+  opacity: 0.55;
+}
+.route-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.route-select,
+.route-name,
+.url-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: #0a1222;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.route-select:disabled,
+.route-name:disabled {
+  opacity: 0.55;
+}
+.route-name {
+  height: 32px;
+}
+.route-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.route-hint.error {
+  color: #fca5a5;
+}
+.route-box .mini-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.route-record {
+  flex: 1;
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+}
+.log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.log-head .log-title {
+  margin-bottom: 0;
+}
+.webhook-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+  min-width: min(300px, 100%);
+}
+.webhook-buttons {
+  display: flex;
+  gap: 6px;
+}
+.webhook-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.webhook-note.error {
+  color: #fca5a5;
+}

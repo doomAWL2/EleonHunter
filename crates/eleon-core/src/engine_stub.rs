@@ -1,6 +1,8 @@
 //! Non-Windows stub so the app shell and tests can build everywhere.
 //! The hunt itself needs Windows screen capture, input and OCR.
 
+use crate::route::RouteStep;
+
 #[derive(Clone, Debug)]
 pub enum HuntEvent {
     Log(String),
@@ -32,6 +34,10 @@ pub struct HuntOptions {
     pub anti_afk: bool,
     /// Seconds without user input before the anti-AFK Jump press.
     pub anti_afk_seconds: f32,
+    /// Stop and chime when a Shiny Eleon shows up, even if it is not a target.
+    pub shiny_alert: bool,
+    /// Steps of a saved route to walk in a loop. Empty = pace in the grass.
+    pub route: Vec<RouteStep>,
     /// Names of all Eleons that can be caught in the wild.
     pub known_names: Vec<String>,
 }
@@ -47,6 +53,8 @@ impl Default for HuntOptions {
             pause_unclear: true,
             anti_afk: true,
             anti_afk_seconds: 300.0,
+            shiny_alert: true,
+            route: Vec::new(),
             known_names: Vec::new(),
         }
     }

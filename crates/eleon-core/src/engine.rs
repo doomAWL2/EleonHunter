@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::name;
 use crate::rng::Rng;
+use crate::route::RouteStep;
 use crate::sound;
 use crate::trail::Trail;
 use crate::vision::{self, Frame};
@@ -65,6 +66,10 @@ pub struct HuntOptions {
     pub anti_afk: bool,
     /// Seconds without user input before the anti-AFK Jump press.
     pub anti_afk_seconds: f32,
+    /// Stop and chime when a Shiny Eleon shows up, even if it is not a target.
+    pub shiny_alert: bool,
+    /// Steps of a saved route to walk in a loop. Empty = pace in the grass.
+    pub route: Vec<RouteStep>,
     /// Names of all Eleons that can be caught in the wild. Used to tell an
     /// unclear read from a different Eleon that looks a bit like a target.
     pub known_names: Vec<String>,
@@ -81,6 +86,8 @@ impl Default for HuntOptions {
             pause_unclear: true,
             anti_afk: true,
             anti_afk_seconds: 300.0,
+            shiny_alert: true,
+            route: Vec::new(),
             known_names: Vec::new(),
         }
     }
@@ -215,6 +222,15 @@ struct Hunt {
     /// Until when clock markers are left alone.
     timer_ignore_until: Instant,
     timer_logged: bool,
+    /// Saved route steps to walk in a loop (empty = pace in the grass).
+    route: Vec<RouteStep>,
+    /// Next route step to start.
+    route_at: usize,
+    /// When the current route step started (None = between steps).
+    route_started: Option<Instant>,
+    /// How long the current route step lasts.
+    route_len: Duration,
+    route_announced: bool,
     /// Last time the user touched the keyboard or mouse.
     last_user: Instant,
     /// Last time the anti-AFK Jump was pressed.
@@ -227,6 +243,7 @@ impl Hunt {
     fn new(targets: Vec<String>, stop: Arc<AtomicBool>, sink: Sink, options: HuntOptions) -> Self {
         screen::init_dpi();
         let now = Instant::now();
+        let route = options.route.clone();
         Hunt {
             targets,
             stop,
@@ -245,6 +262,11 @@ impl Hunt {
             timer_until: None,
             timer_ignore_until: now,
             timer_logged: false,
+            route,
+            route_at: 0,
+            route_started: None,
+            route_len: Duration::ZERO,
+            route_announced: false,
             last_user: now,
             last_afk: now,
             seen_input: input::last_input_tick(),
@@ -368,10 +390,61 @@ impl Hunt {
         }
     }
 
+    /// Turn the camera by a signed number of pixels, with the right mouse
+    /// button held the way the game expects for camera turns.
+    fn turn_by(&mut self, pixels: i32) {
+        if pixels == 0 {
+            return;
+        }
+        if !self.turning {
+            input::right_down();
+            self.turning = true;
+        }
+        self.trail.record(Instant::now(), &self.held, pixels);
+        input::move_rel(pixels, 0);
+    }
+
     fn stop_moving(&mut self) {
         self.pace_stop = None;
+        self.route_started = None;
         self.hold(&[]);
         self.turn_camera(false, 0.0);
+    }
+
+    /// One look at the saved route while looking for markers: start the next
+    /// step (keys held and camera turn) and end it when its time is over.
+    /// Steps run in order and start again at the top after the last one.
+    fn follow_route(&mut self, now: Instant) {
+        if self.route.is_empty() {
+            return;
+        }
+        if let Some(started) = self.route_started {
+            if now.duration_since(started) >= self.route_len {
+                self.hold(&[]);
+                self.turn_camera(false, 0.0);
+                self.route_started = None;
+                self.route_at = (self.route_at + 1) % self.route.len();
+            }
+            return;
+        }
+        if self.route_at >= self.route.len() {
+            self.route_at = 0;
+        }
+        if !self.route_announced {
+            self.route_announced = true;
+            self.log("On the saved route. Walking it in a loop; it still stops for markers.");
+        }
+        let step = self.route[self.route_at].clone();
+        if step.turn != 0 {
+            self.turn_by(step.turn);
+        }
+        self.hold(&step.keys);
+        self.route_len = Duration::from_secs_f32(step.seconds.max(0.0));
+        self.route_started = Some(now);
+        // A step with no time ends on the next look.
+        if self.route_len.is_zero() {
+            self.route_len = Duration::from_millis(1);
+        }
     }
 
     /// Let go of the keys of a pacing step when its short time is over.
@@ -602,6 +675,23 @@ impl Hunt {
         self.find_word(area, "no", false)
     }
 
+    /// Does the wild Eleon's name panel, top right, say "Shiny"?
+    fn panel_says_shiny(&self) -> bool {
+        let (w, h) = (self.screen.0 as f32, self.screen.1 as f32);
+        let left = (0.68 * w) as i32;
+        let top = (0.03 * h) as i32;
+        let width = (w - 0.68 * w) as i32;
+        let height = (0.14 * h) as i32;
+        let Ok(raw) = screen::capture(left, top, width, height) else {
+            return false;
+        };
+        let prepared = raw.thresholded(170).upscaled(2);
+        match ocr::words(&prepared) {
+            Ok(words) => name::says_shiny(&ocr::join_text(&words)),
+            Err(_) => false,
+        }
+    }
+
     /// Does the wild Eleon's name panel, top right, say "Enraged"?
     fn panel_says_enraged(&self) -> bool {
         let (w, h) = (self.screen.0 as f32, self.screen.1 as f32);
@@ -715,6 +805,9 @@ impl Hunt {
                     }
                     self.turn_camera(false, 0.0);
                     self.pace_stop = None;
+                    // A marker or battle takes over; the route step starts
+                    // again once the marker is done.
+                    self.route_started = None;
                     keys = vision::towards(marker_x, marker_y);
                     seen = now;
                     self.hold(&keys);
@@ -766,7 +859,10 @@ impl Hunt {
                             self.hold(&[]);
                         }
                         self.end_pace(now);
-                        if self.pace_stop.is_none() {
+                        if self.pace_stop.is_none() && !self.route.is_empty() {
+                            // Saved route mode: walk the recorded steps in a loop.
+                            self.follow_route(now);
+                        } else if self.pace_stop.is_none() {
                             // Stay in the area: after a few seconds of pacing
                             // walk the trail back to the spot we came from.
                             if now.duration_since(self.home_at).as_secs_f32() >= HOME_LEASH {
@@ -781,11 +877,11 @@ impl Hunt {
                             if now >= self.next_wander {
                                 self.wander(Some(&image));
                             }
-                        }
-                        if self.pace_stop.is_none() {
-                            // Turn the camera only while standing still, so a
-                            // step goes straight and stays in the grass.
-                            self.turn_camera(true, passed);
+                            if self.pace_stop.is_none() {
+                                // Turn the camera only while standing still, so a
+                                // step goes straight and stays in the grass.
+                                self.turn_camera(true, passed);
+                            }
                         }
                     }
                 }
@@ -864,11 +960,30 @@ impl Hunt {
         Ok(false)
     }
 
+    /// Keep the battle open for the player: press No, stop, chime and say
+    /// what was found. `label` is the target name saved as the found Eleon.
+    fn found(&mut self, yes: &ocr::Word, label: &str, text: &str) -> Result<BattleEnd, Halt> {
+        // Press No: keep the box open for the player.
+        let scale = self.screen.1 as f32 / 1080.0;
+        let (nx, ny) = match self.find_no(yes) {
+            Some(no) => (no.x, no.y),
+            None => (yes.x - (393.0 * scale) as i32, yes.y),
+        };
+        self.press(nx, ny)?;
+        self.stop_moving();
+        if self.options.chime {
+            audio::play_async(sound::chime_wav(self.options.chime_volume));
+        }
+        self.log(text);
+        Ok(BattleEnd::Found(label.to_string()))
+    }
+
     /// Deal with one battle: read the name, run from wrong Eleons, stop on the
-    /// target.
+    /// target (or on a Shiny when the shiny alert is on).
     fn battle(&mut self, run: Option<ocr::Word>) -> Result<BattleEnd, Halt> {
         let mut run = run;
         let mut enraged = self.panel_says_enraged();
+        let mut shiny = self.panel_says_shiny();
         for attempt in 0..6 {
             let mut yes = None;
             for retry in 0..8 {
@@ -910,12 +1025,18 @@ impl Hunt {
                         if self.panel_says_enraged() {
                             enraged = true;
                         }
+                        if self.panel_says_shiny() {
+                            shiny = true;
+                        }
                     }
                 }
-                if name::says_enraged(&read) {
+                let (clean, read_shiny, read_enraged) = name::strip_labels(&read);
+                if read_shiny {
+                    shiny = true;
+                }
+                if read_enraged {
                     enraged = true;
                 }
-                let clean = read.replace("enraged", "");
                 let next = if clean.is_empty() {
                     name::Reading::Other(String::new())
                 } else {
@@ -958,7 +1079,8 @@ impl Hunt {
             }
             if !name.is_empty() {
                 let (_, score) = self.closest_target(&name);
-                self.log(&format!("Read '{name}' (match {:.0}%)", score * 100.0));
+                let label = if shiny { format!("Shiny {name}") } else { name.clone() };
+                self.log(&format!("Read '{label}' (match {:.0}%)", score * 100.0));
             }
             if name.is_empty() {
                 let message =
@@ -971,21 +1093,28 @@ impl Hunt {
             }
             match reading {
                 name::Reading::Target(target) => {
-                    // Press No: keep the box open for the player.
-                    let scale = self.screen.1 as f32 / 1080.0;
-                    let (nx, ny) = match self.find_no(&yes) {
-                        Some(no) => (no.x, no.y),
-                        None => (yes.x - (393.0 * scale) as i32, yes.y),
+                    let (label, text) = if shiny {
+                        (
+                            format!("shiny {target}"),
+                            format!("FOUND SHINY {}! Catch it yourself.", target.to_uppercase()),
+                        )
+                    } else {
+                        (
+                            target.clone(),
+                            format!("FOUND {}! Catch it yourself.", target.to_uppercase()),
+                        )
                     };
-                    self.press(nx, ny)?;
-                    self.stop_moving();
-                    if self.options.chime {
-                        audio::play_async(sound::chime_wav(self.options.chime_volume));
-                    }
-                    self.log(&format!("FOUND {}! Catch it yourself.", target.to_uppercase()));
-                    return Ok(BattleEnd::Found(target));
+                    return self.found(&yes, &label, &text);
                 }
                 name::Reading::Unclear { closest, score } => {
+                    // A Shiny is kept for the player while the shiny alert is
+                    // on, even when the name read was not clear.
+                    if shiny && self.options.shiny_alert {
+                        let who = if name.is_empty() { "eleon" } else { name.as_str() };
+                        let label = format!("shiny {who}");
+                        let text = format!("FOUND SHINY {}! Catch it yourself.", who.to_uppercase());
+                        return self.found(&yes, &label, &text);
+                    }
                     // Close to a target and not another known Eleon: do not
                     // click anything, beep and stop so the player can look.
                     if self.options.pause_unclear {
@@ -1002,6 +1131,12 @@ impl Hunt {
                     }
                 }
                 name::Reading::Other(known) => {
+                    if shiny && self.options.shiny_alert {
+                        let who = if name.is_empty() { "eleon" } else { name.as_str() };
+                        let label = format!("shiny {who}");
+                        let text = format!("FOUND SHINY {}! Catch it yourself.", who.to_uppercase());
+                        return self.found(&yes, &label, &text);
+                    }
                     if !known.is_empty() {
                         self.log(&format!(
                             "It is {}, not a target. Running away.",
@@ -1066,10 +1201,18 @@ impl Hunt {
     fn run(&mut self) -> (bool, bool, String, String) {
         self.last_normal = Instant::now();
         self.clear_home();
-        self.log(&format!(
-            "Hunting {}. Stand in the grass and keep the game in front.",
-            self.targets.join(", ")
-        ));
+        let intro = if self.route.is_empty() {
+            format!(
+                "Hunting {}. Stand in the grass and keep the game in front.",
+                self.targets.join(", ")
+            )
+        } else {
+            format!(
+                "Hunting {}. Walking the saved route and keeping the game in front.",
+                self.targets.join(", ")
+            )
+        };
+        self.log(&intro);
         loop {
             let run_button = match self.seek() {
                 Ok(button) => button,

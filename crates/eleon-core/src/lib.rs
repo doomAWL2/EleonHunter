@@ -6,6 +6,7 @@
 
 pub mod name;
 pub mod rng;
+pub mod route;
 pub mod sound;
 pub mod trail;
 pub mod vision;
@@ -17,6 +18,32 @@ mod win;
 
 #[cfg(windows)]
 pub use engine::{start, start_with, HuntControl, HuntEvent, HuntOptions};
+
+/// Route recorder (the user walks, the app writes the steps down).
+#[cfg(windows)]
+pub use win::recorder::{cancel_recording, recording_status, start_recording, take_recording};
+
+#[cfg(not(windows))]
+mod recorder_stub {
+    use crate::route::{RecStatus, RouteStep};
+
+    pub fn start_recording() -> Result<(), String> {
+        Err("Recording a route only works on Windows 10 or 11.".to_string())
+    }
+
+    pub fn take_recording() -> Vec<RouteStep> {
+        Vec::new()
+    }
+
+    pub fn cancel_recording() {}
+
+    pub fn recording_status() -> RecStatus {
+        RecStatus::default()
+    }
+}
+
+#[cfg(not(windows))]
+pub use recorder_stub::{cancel_recording, recording_status, start_recording, take_recording};
 
 /// Global keybind checks used by the app shell. `vk` is a Windows
 /// virtual-key code (for example 0x75 = F6); the user can change it in Settings.

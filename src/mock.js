@@ -11,6 +11,8 @@ const SAMPLE_NOTE = "Preview catalog. In the desktop app this list comes from yo
 
 const SETTINGS_KEY = "eleonHunterSettings";
 const HUNTS_KEY = "eleonHunterHunts";
+const ROUTES_KEY = "eleonHunterRoutes";
+const WEBHOOK_RE = /^https:\/\/(discord|discordapp|canary\.discord|ptb\.discord)\.com\/api\/webhooks\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/;
 const DEFAULT_SETTINGS = {
   startKey: { code: 117, label: "F6" },
   stopKey: { code: 118, label: "F7" },
@@ -26,6 +28,9 @@ const DEFAULT_SETTINGS = {
   pauseUnclear: true,
   antiAfk: true,
   antiAfkMinutes: 5,
+  shinyAlert: true,
+  discordAlerts: false,
+  discordWebhook: "",
   rarityTargets: [],
   overlay: true,
 };
@@ -58,6 +63,49 @@ export function createMock() {
   let fullscreen = false;
   let settings = loadMockSettings();
   let hunts = loadMockHunts();
+  let routes = loadMockRoutes();
+  let pendingRoute = null;
+  let recording = null;
+
+  function loadMockRoutes() {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(ROUTES_KEY) || "null");
+      if (raw && typeof raw === "object" && Array.isArray(raw.routes)) {
+        return { mode: raw.mode === "route" ? "route" : "grass", selected: String(raw.selected || ""), routes: raw.routes };
+      }
+    } catch (err) {
+      /* ignore */
+    }
+    // One sample route so the Saved route mode can be tried in the preview.
+    const sample = [
+      { seconds: 0.6, keys: "w", turn: 0 },
+      { seconds: 0.3, keys: "", turn: 160 },
+      { seconds: 0.6, keys: "w", turn: 0 },
+      { seconds: 0.3, keys: "", turn: 160 },
+      { seconds: 0.6, keys: "w", turn: 0 },
+      { seconds: 0.4, keys: "", turn: -320 },
+    ];
+    const seconds = sample.reduce((sum, s) => sum + s.seconds, 0);
+    return {
+      mode: "grass",
+      selected: "Flower patch loop",
+      routes: [{ name: "Flower patch loop", created: Date.now() - 3600000, seconds: Math.round(seconds * 10) / 10, steps: sample }],
+    };
+  }
+  function saveMockRoutes() {
+    try {
+      window.localStorage.setItem(ROUTES_KEY, JSON.stringify(routes));
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  function routesView() {
+    return {
+      mode: routes.mode === "route" ? "route" : "grass",
+      selected: routes.selected || "",
+      routes: routes.routes.map((r) => ({ name: r.name, created: r.created, seconds: r.seconds, steps: r.steps.length })),
+    };
+  }
 
   function loadMockHunts() {
     try {
@@ -160,7 +208,11 @@ export function createMock() {
         startedAt,
       });
       emitState();
-      log(`Hunting: ${list.join(", ")}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
+      if (routes.mode === "route" && routes.selected) {
+        log(`Hunting: ${list.join(", ")}. Walking the saved route "${routes.selected}" (preview).`);
+      } else {
+        log(`Hunting: ${list.join(", ")}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
+      }
       const script = [
         [
           900,
@@ -286,7 +338,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.4.7";
+      return "0.5.0";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -294,14 +346,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.4.7",
-          latest: "0.4.8",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.4.8/EleonHunter-Setup-x64.exe",
+          current: "0.5.0",
+          latest: "0.5.1",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.1/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.4.7", latest: "0.4.7", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.0", latest: "0.5.0", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -323,6 +375,102 @@ export function createMock() {
           message: "Preview only: in the desktop app the setup runs silently and Eleon Hunter opens again as the new version.",
         })
       );
+    },
+    async getRoutes() {
+      return routesView();
+    },
+    async startRecording() {
+      if (state.running) throw new Error("Stop the hunt before you record a route.");
+      recording = { startedAt: Date.now() };
+      pendingRoute = null;
+      return null;
+    },
+    async getRecording() {
+      if (!recording) return { recording: false, seconds: 0, steps: 0 };
+      const seconds = (Date.now() - recording.startedAt) / 1000;
+      return { recording: true, seconds, steps: Math.floor(seconds * 2) };
+    },
+    async stopRecording() {
+      if (!recording) throw new Error("Nothing was recorded yet.");
+      const seconds = (Date.now() - recording.startedAt) / 1000;
+      recording = null;
+      if (seconds < 0.6) {
+        throw new Error("Nothing was recorded. Press Record route, walk in Roblox (hold the right mouse button to turn the camera), then stop.");
+      }
+      // Preview: turn the recorded time into a short make-believe route.
+      const walk = Math.min(3, Math.max(0.3, seconds / 3));
+      const steps = [
+        { seconds: walk, keys: "w", turn: 0 },
+        { seconds: 0.4, keys: "", turn: 140 },
+        { seconds: walk, keys: "w", turn: 0 },
+      ];
+      const total = steps.reduce((sum, s) => sum + s.seconds, 0);
+      pendingRoute = { seconds: Math.round(total * 10) / 10, steps: steps.length, list: steps };
+      return { seconds: pendingRoute.seconds, steps: pendingRoute.steps };
+    },
+    async saveRecording(name) {
+      if (!pendingRoute) throw new Error("Record a route first, then save it.");
+      const clean = String(name || "")
+        .replace(/[^A-Za-z0-9 _-]/g, "")
+        .trim()
+        .slice(0, 32);
+      if (!clean) {
+        throw new Error("Give the route a name first (letters, numbers, spaces, - and _; up to 32 characters).");
+      }
+      routes.routes = routes.routes.filter((r) => r.name.toLowerCase() !== clean.toLowerCase());
+      routes.routes.unshift({ name: clean, created: Date.now(), seconds: pendingRoute.seconds, steps: pendingRoute.list });
+      routes.routes = routes.routes.slice(0, 30);
+      routes.selected = clean;
+      routes.mode = "route";
+      pendingRoute = null;
+      saveMockRoutes();
+      const out = routesView();
+      emit("routes-changed", out);
+      return out;
+    },
+    async cancelRecording() {
+      recording = null;
+      pendingRoute = null;
+    },
+    async deleteRoute(name) {
+      const wanted = String(name || "").trim().toLowerCase();
+      routes.routes = routes.routes.filter((r) => r.name.toLowerCase() !== wanted);
+      if (!routes.routes.some((r) => r.name === routes.selected)) {
+        routes.selected = routes.routes.length ? routes.routes[0].name : "";
+      }
+      if (!routes.selected) routes.mode = "grass";
+      saveMockRoutes();
+      const out = routesView();
+      emit("routes-changed", out);
+      return out;
+    },
+    async selectRoute(mode, name) {
+      const wanted = String(name || "").trim().toLowerCase();
+      if (wanted) {
+        const hit = routes.routes.find((r) => r.name.toLowerCase() === wanted);
+        if (!hit) throw new Error("That saved route is not in the list.");
+        routes.selected = hit.name;
+      }
+      if (mode === "route") {
+        if (!routes.selected) throw new Error("Record a route first, then pick Saved route.");
+        routes.mode = "route";
+      } else {
+        routes.mode = "grass";
+      }
+      saveMockRoutes();
+      const out = routesView();
+      emit("routes-changed", out);
+      return out;
+    },
+    async saveLog() {
+      return "eleon-hunter-log-preview.txt (browser preview: nothing was written to disk)";
+    },
+    async testWebhook(url) {
+      const link = String(url || "").trim();
+      if (!WEBHOOK_RE.test(link)) {
+        throw new Error("Paste a Discord webhook URL first (Edit Channel, Integrations, Webhooks).");
+      }
+      return "Preview only: in the desktop app a test message is sent to the channel.";
     },
     listen(event, handler) {
       if (!listeners.has(event)) listeners.set(event, new Set());

@@ -18,6 +18,9 @@ export const DEFAULT_SETTINGS = {
   pauseUnclear: true,
   antiAfk: true,
   antiAfkMinutes: 5,
+  shinyAlert: true,
+  discordAlerts: false,
+  discordWebhook: "",
   rarityTargets: [],
   overlay: true,
 };
@@ -127,6 +130,9 @@ function normalize(raw) {
     pauseUnclear: s.pauseUnclear !== false,
     antiAfk: s.antiAfk !== false,
     antiAfkMinutes: clamp(Math.round(num(s.antiAfkMinutes, d.antiAfkMinutes)), 1, 15),
+    shinyAlert: s.shinyAlert !== false,
+    discordAlerts: s.discordAlerts === true,
+    discordWebhook: typeof s.discordWebhook === "string" ? s.discordWebhook.trim().slice(0, 300) : "",
     rarityTargets: Array.isArray(s.rarityTargets)
       ? [...new Set(s.rarityTargets.map((r) => String(r).toLowerCase()).filter((r) => RARITY_TARGETS.some((x) => x.id === r)))]
       : [],
@@ -162,6 +168,8 @@ export function createSettingsPage({ container, onChange }) {
   let saveError = "";
   let saveNote = "";
   let noteTimer = null;
+  // Result line under the Discord webhook field: { text, bad } or null.
+  let webhookNote = null;
   // Where the backend keeps settings.ini: { path, exists, problem }.
   let info = null;
   // Saves run one at a time and always send the newest picked state, so two
@@ -581,6 +589,11 @@ export function createSettingsPage({ container, onChange }) {
         suffix: "minutes",
         disabled: !current.antiAfk,
       }),
+      toggleRow(
+        "shinyAlert",
+        "Stop and alert on shiny Eleons",
+        "When a wild Eleon's name says Shiny, the hunt stops with the chime and the battle box stays open for you, even if it is not one of your targets. Turn this off to run from shinies like any other Eleon."
+      ),
       rarityRow(),
       toggleRow(
         "overlay",
@@ -589,6 +602,77 @@ export function createSettingsPage({ container, onChange }) {
       )
     );
     grid.append(hunt);
+
+    const alerts = card(
+      "Discord alerts",
+      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found, paused, or stopped, with the number of encounters and the hunt time. Nothing is sent while the switch is off or no URL is saved."
+    );
+    alerts.append(
+      toggleRow(
+        "discordAlerts",
+        "Send hunt reports to Discord",
+        "Uses the webhook URL below. The start message and the end message (found, shiny, paused or stopped) go to the channel."
+      )
+    );
+    const hookRow = row(
+      "Webhook URL",
+      "In Discord: Edit Channel, Integrations, Webhooks, New Webhook, Copy Webhook URL. Paste it here, then press Save URL. Only Discord webhook links are accepted."
+    );
+    const hookWrap = el("div", "webhook-wrap");
+    const hookInput = el("input", "url-input");
+    hookInput.type = "url";
+    hookInput.placeholder = "https://discord.com/api/webhooks/…";
+    hookInput.value = current.discordWebhook || "";
+    hookInput.spellcheck = false;
+    hookInput.autocomplete = "off";
+    hookInput.setAttribute("aria-label", "Discord webhook URL");
+    hookInput.dataset.setting = "discordWebhook";
+    const hookButtons = el("div", "webhook-buttons");
+    const saveUrl = el("button", "mini-btn ok", "Save URL");
+    saveUrl.type = "button";
+    saveUrl.dataset.setting = "discordWebhookSave";
+    saveUrl.addEventListener("click", () => {
+      const value = hookInput.value.trim();
+      webhookNote = null;
+      if (value === (current.discordWebhook || "")) {
+        flashNote("Webhook URL is unchanged.");
+        return;
+      }
+      patch({ discordWebhook: value });
+    });
+    const testBtn = el("button", "mini-btn", "Test webhook");
+    testBtn.type = "button";
+    testBtn.dataset.setting = "discordWebhookTest";
+    testBtn.addEventListener("click", async () => {
+      const url = hookInput.value.trim();
+      if (!url) {
+        webhookNote = { text: "Paste a Discord webhook URL first.", bad: true };
+        render();
+        return;
+      }
+      if (url !== (current.discordWebhook || "")) {
+        webhookNote = { text: "Press Save URL first, then test.", bad: true };
+        render();
+        return;
+      }
+      webhookNote = { text: "Sending…", bad: false };
+      render();
+      try {
+        const message = await Promise.resolve(api.testWebhook ? api.testWebhook(url) : "Test message sent.");
+        webhookNote = { text: message || "Test message sent.", bad: false };
+      } catch (err) {
+        webhookNote = { text: err && err.message ? err.message : String(err), bad: true };
+      }
+      render();
+    });
+    hookButtons.append(saveUrl, testBtn);
+    hookWrap.append(hookInput, hookButtons);
+    if (webhookNote && webhookNote.text) {
+      hookWrap.append(el("div", "webhook-note" + (webhookNote.bad ? " error" : ""), webhookNote.text));
+    }
+    hookRow.control.append(hookWrap);
+    alerts.append(hookRow);
+    grid.append(alerts);
 
     const updates = card("Updates", "");
     updates.append(
@@ -617,6 +701,7 @@ export function createSettingsPage({ container, onChange }) {
       current = normalize(saved);
       confirmed = current;
       wanted = null;
+      webhookNote = null;
       info = details && typeof details === "object" ? details : null;
       saveError = info && info.problem ? info.problem : "";
     } catch (err) {
