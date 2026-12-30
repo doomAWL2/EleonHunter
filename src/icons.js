@@ -24,6 +24,7 @@ export const icons = {
     '<path d="M8 5.4v13.2a1 1 0 0 0 1.52.85l10.6-6.6a1 1 0 0 0 0-1.7L9.52 4.55A1 1 0 0 0 8 5.4z" fill="currentColor" stroke="none"/>'
   ),
   stop: s('<rect x="6" y="6" width="12" height="12" rx="2.4" fill="currentColor" stroke="none"/>'),
+  record: s('<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>'),
   expand: s(
     '<path d="M8.5 3.5H5.5a2 2 0 0 0-2 2v3M15.5 3.5h3a2 2 0 0 1 2 2v3M8.5 20.5h-3a2 2 0 0 1-2-2v-3M15.5 20.5h3a2 2 0 0 0 2-2v-3"/>'
   ),

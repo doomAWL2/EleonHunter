@@ -939,6 +939,18 @@ button.card:active {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+/* Record / Stop recording are longer words: give each one a full row so they
+   never spill out of the control panel. */
+.controls.record-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
+.controls.record-mode .btn {
+  justify-content: flex-start;
+  padding: 0 14px;
+}
+.controls.record-mode .btn kbd {
+  margin-left: auto;
+}
 
 .btn {
   display: inline-flex;
@@ -1933,12 +1945,20 @@ body[data-view="wiki"] .wiki-tools {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+.route-head .panel-title {
+  white-space: nowrap;
+  flex: none;
 }
 .route-state {
+  min-width: 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--accent-2);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: right;
 }
 .route-seg {

@@ -15,6 +15,22 @@ use crate::route::{RecStatus, RouteStep, MAX_ROUTE_SECONDS, MAX_ROUTE_STEPS, MAX
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 
+/// Virtual-key codes that are never written into a route: the Start and Stop
+/// keys of the app (whatever they are set to in Settings).
+static IGNORED: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// Remember the keys that start and stop actions in the app. They are not
+/// part of a recorded route, even when the user picks W, A, S or D for them.
+pub fn set_ignored_keys(codes: &[u32]) {
+    let mut list = IGNORED.lock().unwrap();
+    list.clear();
+    for code in codes {
+        if (1..=0xFF).contains(code) {
+            list.push(*code as u16);
+        }
+    }
+}
+
 struct State {
     active: bool,
     started: Option<Instant>,
@@ -71,6 +87,10 @@ fn close_slice(st: &mut State, now: Instant) {
 }
 
 fn record_key(vk: u16, up: bool) {
+    // The app's own Start/Stop keys (as set in Settings) never become steps.
+    if IGNORED.lock().unwrap().contains(&vk) {
+        return;
+    }
     let key = match vk {
         0x57 => 'w',
         0x41 => 'a',

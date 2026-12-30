@@ -251,6 +251,9 @@ struct AppState {
     routes: Mutex<routes::RoutesFile>,
     /// A finished recording waiting for a name and Save.
     pending_route: Mutex<Vec<eleon_core::route::RouteStep>>,
+    /// True after "New route": the Start/Stop keys record and stop a new
+    /// route even when a saved route is selected.
+    new_route: Mutex<bool>,
     layout_tx: Mutex<Option<Sender<()>>>,
 }
 
@@ -954,14 +957,39 @@ fn stop_hunt_internal(app: &AppHandle) {
     }
 }
 
+/// True when the Start and Stop keys record and stop a route instead of
+/// starting and stopping a hunt: while no saved route is selected, or after
+/// "New route" was pressed.
+fn hotkeys_record(state: &AppState) -> bool {
+    if *state.new_route.lock().unwrap() {
+        return true;
+    }
+    state.routes.lock().unwrap().selected.is_empty()
+}
+
 fn handle_hotkey_start(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let layout = *state.layout.lock().unwrap();
     let running = state.progress.lock().unwrap().running;
     if running {
         return;
     }
     let start_label = state.settings.lock().unwrap().start_key.label.clone();
+    if hotkeys_record(&state) {
+        // No saved route selected (or "New route"): the Start key records.
+        let layout = *state.layout.lock().unwrap();
+        if layout.view != View::Hunter {
+            emit_log(
+                app,
+                format!("{start_label} records a route on the Hunter page. Open Hunter first."),
+            );
+            return;
+        }
+        if let Err(message) = start_recording_internal(app) {
+            emit_log(app, &message);
+        }
+        return;
+    }
+    let layout = *state.layout.lock().unwrap();
     if layout.view != View::Hunter {
         emit_log(
             app,
@@ -982,6 +1010,18 @@ fn handle_hotkey_start(app: &AppHandle) {
     }
 }
 
+/// The Stop key stops a recording when one is running; otherwise it stops
+/// the hunt.
+fn handle_hotkey_stop(app: &AppHandle) {
+    if eleon_core::recording_status().recording {
+        if let Err(message) = stop_recording_internal(app) {
+            emit_log(app, &message);
+        }
+        return;
+    }
+    stop_hunt_internal(app);
+}
+
 fn start_hotkey_thread(app: AppHandle) {
     std::thread::Builder::new()
         .name("eleon-hotkeys".to_string())
@@ -1000,7 +1040,7 @@ fn start_hotkey_thread(app: AppHandle) {
                     handle_hotkey_start(&app);
                 }
                 if stop_down && !stop_was {
-                    stop_hunt_internal(&app);
+                    handle_hotkey_stop(&app);
                 }
                 start_was = start_down;
                 stop_was = stop_down;
@@ -1293,22 +1333,89 @@ fn get_routes(state: State<AppState>) -> routes::RoutesView {
     state.routes.lock().unwrap().view()
 }
 
-#[tauri::command]
-fn start_recording(state: State<AppState>) -> Result<(), String> {
-    if state.progress.lock().unwrap().running {
-        return Err("Stop the hunt before you record a route.".to_string());
-    }
-    eleon_core::start_recording()?;
-    state.pending_route.lock().unwrap().clear();
-    Ok(())
-}
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RecView {
     recording: bool,
     seconds: f32,
     steps: u32,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingRoute {
+    seconds: f32,
+    steps: usize,
+}
+
+/// Start the route recorder. Remembers the current Start and Stop keys so
+/// the recorder never writes them into a route, and tells the page.
+fn start_recording_internal(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if state.progress.lock().unwrap().running {
+        return Err("Stop the hunt before you record a route.".to_string());
+    }
+    if eleon_core::recording_status().recording {
+        return Err("Already recording a route.".to_string());
+    }
+    let (start, stop) = {
+        let s = state.settings.lock().unwrap();
+        (s.start_key.code, s.stop_key.code)
+    };
+    eleon_core::set_ignored_keys(&[start, stop]);
+    eleon_core::start_recording()?;
+    state.pending_route.lock().unwrap().clear();
+    let _ = app.emit_to(
+        APP_WEBVIEW,
+        "recording-changed",
+        RecView {
+            recording: true,
+            seconds: 0.0,
+            steps: 0,
+        },
+    );
+    Ok(())
+}
+
+/// Stop the recorder and keep the steps until they get a name or are thrown
+/// away. Says so when nothing was walked.
+fn stop_recording_internal(app: &AppHandle) -> Result<PendingRoute, String> {
+    let state = app.state::<AppState>();
+    let raw = eleon_core::take_recording();
+    let steps = eleon_core::route::clean_steps(&raw);
+    let seconds = eleon_core::route::total_seconds(&steps);
+    let _ = app.emit_to(
+        APP_WEBVIEW,
+        "recording-changed",
+        RecView {
+            recording: false,
+            seconds: 0.0,
+            steps: 0,
+        },
+    );
+    if steps.is_empty() || seconds < 0.2 {
+        state.pending_route.lock().unwrap().clear();
+        let (start, stop) = {
+            let s = state.settings.lock().unwrap();
+            (s.start_key.label.clone(), s.stop_key.label.clone())
+        };
+        return Err(format!(
+            "Nothing was recorded. Press {start} to record, walk in Roblox (hold the right mouse button to turn the camera), then press {stop} to stop."
+        ));
+    }
+    let count = steps.len();
+    *state.pending_route.lock().unwrap() = steps;
+    let info = PendingRoute {
+        seconds: (seconds * 10.0).round() / 10.0,
+        steps: count,
+    };
+    let _ = app.emit_to(APP_WEBVIEW, "route-pending", info.clone());
+    Ok(info)
+}
+
+#[tauri::command]
+fn start_recording(app: AppHandle) -> Result<(), String> {
+    start_recording_internal(&app)
 }
 
 #[tauri::command]
@@ -1321,30 +1428,9 @@ fn get_recording() -> RecView {
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PendingRoute {
-    seconds: f32,
-    steps: usize,
-}
-
-/// Stop the recorder and keep the steps until they get a name or are thrown
-/// away. Says so when nothing was walked.
 #[tauri::command]
-fn stop_recording(state: State<AppState>) -> Result<PendingRoute, String> {
-    let raw = eleon_core::take_recording();
-    let steps = eleon_core::route::clean_steps(&raw);
-    let seconds = eleon_core::route::total_seconds(&steps);
-    if steps.is_empty() || seconds < 0.2 {
-        state.pending_route.lock().unwrap().clear();
-        return Err("Nothing was recorded. Press Record route, walk in Roblox (hold the right mouse button to turn the camera), then stop.".to_string());
-    }
-    let count = steps.len();
-    *state.pending_route.lock().unwrap() = steps;
-    Ok(PendingRoute {
-        seconds: (seconds * 10.0).round() / 10.0,
-        steps: count,
-    })
+fn stop_recording(app: AppHandle) -> Result<PendingRoute, String> {
+    stop_recording_internal(&app)
 }
 
 #[tauri::command]
@@ -1359,13 +1445,55 @@ fn save_recording(app: AppHandle, state: State<AppState>, name: String) -> Resul
     };
     let view = store_routes(&app, next)?;
     state.pending_route.lock().unwrap().clear();
+    *state.new_route.lock().unwrap() = false;
     Ok(view)
 }
 
 #[tauri::command]
-fn cancel_recording(state: State<AppState>) {
+fn cancel_recording(app: AppHandle, state: State<AppState>) {
     eleon_core::cancel_recording();
     state.pending_route.lock().unwrap().clear();
+    *state.new_route.lock().unwrap() = false;
+    let _ = app.emit_to(
+        APP_WEBVIEW,
+        "recording-changed",
+        RecView {
+            recording: false,
+            seconds: 0.0,
+            steps: 0,
+        },
+    );
+}
+
+/// "New route": the Start and Stop keys record and stop a new route, even
+/// when a saved route is selected. `armed = false` cancels it again.
+#[tauri::command]
+fn set_new_route(app: AppHandle, state: State<AppState>, armed: bool) -> Result<(), String> {
+    if armed {
+        if state.progress.lock().unwrap().running {
+            return Err("Stop the hunt before you record a route.".to_string());
+        }
+        if eleon_core::recording_status().recording {
+            return Err("Already recording a route.".to_string());
+        }
+        if !state.pending_route.lock().unwrap().is_empty() {
+            return Err("Save or discard the recorded route first.".to_string());
+        }
+    } else if eleon_core::recording_status().recording {
+        // Cancel a recording that has not stopped yet.
+        eleon_core::cancel_recording();
+        let _ = app.emit_to(
+            APP_WEBVIEW,
+            "recording-changed",
+            RecView {
+                recording: false,
+                seconds: 0.0,
+                steps: 0,
+            },
+        );
+    }
+    *state.new_route.lock().unwrap() = armed;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1382,7 +1510,9 @@ fn select_route(
     name: String,
 ) -> Result<routes::RoutesView, String> {
     let next = routes::select(&state.routes.lock().unwrap(), &mode, &name)?;
-    store_routes(&app, next)
+    let view = store_routes(&app, next)?;
+    *state.new_route.lock().unwrap() = false;
+    Ok(view)
 }
 
 fn log_stamp() -> String {
@@ -1801,6 +1931,7 @@ pub fn run() {
             hunt: Mutex::new(None),
             routes: Mutex::new(routes::RoutesFile::default()),
             pending_route: Mutex::new(Vec::new()),
+            new_route: Mutex::new(false),
             layout_tx: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
@@ -1835,7 +1966,8 @@ pub fn run() {
             select_route,
             save_log,
             test_webhook,
-            save_names
+            save_names,
+            set_new_route
         ])
         .setup(|app| {
             let handle = app.handle().clone();

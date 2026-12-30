@@ -36,6 +36,8 @@ const state = {
   routes: { mode: "grass", selected: "", routes: [] },
   recording: { active: false, seconds: 0, steps: 0 },
   pendingRoute: null,
+  // True after "New route": the Start/Stop keys record a new route.
+  newRoute: false,
   routeNote: "",
   routeNoteBad: false,
 };
@@ -78,17 +80,28 @@ function keyNames() {
   };
 }
 
+// True when the Start/Stop keys record and stop a route instead of starting
+// and stopping a hunt: no saved route is selected, or "New route" was pressed.
+function recordModeNow() {
+  return !!state.newRoute || !(state.routes && state.routes.selected);
+}
+
 function applyKeybindLabels() {
   const { start, stop } = keyNames();
+  const rec = recordModeNow();
   if (els.hintStartKbd) els.hintStartKbd.textContent = start;
   if (els.hintStopKbd) els.hintStopKbd.textContent = stop;
   if (els.playKbd) els.playKbd.textContent = start;
   if (els.stopKbd) els.stopKbd.textContent = stop;
   if (els.hunterSub) {
-    els.hunterSub.textContent = `Pick up to ${MAX_TARGETS} Eleons, stand in a grass patch, then press ${start} — or click Play.`;
+    els.hunterSub.textContent = rec
+      ? `Pick up to ${MAX_TARGETS} Eleons, then press ${start} to record a route to your grass patch — or click Record.`
+      : `Pick up to ${MAX_TARGETS} Eleons, stand in a grass patch, then press ${start} — or click Play.`;
   }
   if (els.panelNote) {
-    els.panelNote.textContent = `The game must be in the foreground while hunting. ${start} starts and ${stop} stops from anywhere.`;
+    els.panelNote.textContent = rec
+      ? `The game must be in the foreground while recording. ${start} starts recording and ${stop} stops it, from anywhere.`
+      : `The game must be in the foreground while hunting. ${start} starts and ${stop} stops from anywhere.`;
   }
 }
 
@@ -403,14 +416,26 @@ function buildHunterView() {
   const selectedInfo = el("div", "selected-info");
 
   const controls = el("div", "controls");
+  // Start / Stop keys as buttons. With no saved route selected (or after
+  // "New route") they are Record and Stop recording instead of Play and Stop.
   const playBtn = el("button", "btn play");
   playBtn.id = "playBtn";
   playBtn.type = "button";
-  playBtn.innerHTML = `${icons.play}<span>Play</span><kbd id="playKbd">F6</kbd>`;
+  const playIcon = el("span", "btn-ico");
+  playIcon.innerHTML = icons.play;
+  const playText = el("span", "", "Play");
+  const playKbd = el("kbd", "", "F6");
+  playKbd.id = "playKbd";
+  playBtn.append(playIcon, playText, playKbd);
   const stopBtn = el("button", "btn stop");
   stopBtn.id = "stopBtn";
   stopBtn.type = "button";
-  stopBtn.innerHTML = `${icons.stop}<span>Stop</span><kbd id="stopKbd">F7</kbd>`;
+  const stopIcon = el("span", "btn-ico");
+  stopIcon.innerHTML = icons.stop;
+  const stopText = el("span", "", "Stop");
+  const stopKbd = el("kbd", "", "F7");
+  stopKbd.id = "stopKbd";
+  stopBtn.append(stopIcon, stopText, stopKbd);
   controls.append(playBtn, stopBtn);
 
   // --- walking: pace in the grass, or walk a saved route ---
@@ -418,7 +443,7 @@ function buildHunterView() {
   routeBox.setAttribute("aria-label", "Walking and saved routes");
   const routeHead = el("div", "route-head");
   const routeState = el("span", "route-state", "In the grass");
-  routeHead.append(el("span", "panel-title", "Walking"), routeState);
+  routeHead.append(el("span", "panel-title", "Saved routes"), routeState);
   const routeSeg = el("div", "segmented route-seg");
   routeSeg.setAttribute("role", "group");
   routeSeg.setAttribute("aria-label", "Walking mode");
@@ -433,20 +458,17 @@ function buildHunterView() {
   const routeSelect = el("select", "route-select");
   routeSelect.id = "routeSelect";
   routeSelect.setAttribute("aria-label", "Saved route");
+  // Add a new route: the Start/Stop keys then record and stop a new route.
+  const routeNewBtn = el("button", "mini-btn ok route-new", "New route");
+  routeNewBtn.type = "button";
+  routeNewBtn.id = "newRouteBtn";
+  routeNewBtn.title = "Record a new route: the Start key begins and the Stop key ends the recording";
+  routeNewBtn.dataset.setting = "routeNew";
   const routeDelete = el("button", "mini-btn", "Delete");
   routeDelete.type = "button";
   routeDelete.title = "Delete the picked route";
   routeDelete.dataset.setting = "routeDelete";
-  routeSelectRow.append(routeSelect, routeDelete);
-  const routeRecRow = el("div", "route-row");
-  const recordBtn = el("button", "mini-btn route-record", "Record route");
-  recordBtn.type = "button";
-  recordBtn.id = "recordBtn";
-  recordBtn.title = "Record your own walking path in Roblox, then save it as a route";
-  const routeStopBtn = el("button", "mini-btn ok", "Stop recording");
-  routeStopBtn.type = "button";
-  routeStopBtn.hidden = true;
-  routeRecRow.append(recordBtn, routeStopBtn);
+  routeSelectRow.append(routeSelect, routeNewBtn, routeDelete);
   const routeSaveRow = el("div", "route-row");
   routeSaveRow.hidden = true;
   const routeName = el("input", "route-name");
@@ -461,7 +483,7 @@ function buildHunterView() {
   discardRouteBtn.type = "button";
   routeSaveRow.append(routeName, saveRouteBtn, discardRouteBtn);
   const routeHint = el("div", "route-hint");
-  routeBox.append(routeHead, routeSeg, routeSelectRow, routeRecRow, routeSaveRow, routeHint);
+  routeBox.append(routeHead, routeSeg, routeSelectRow, routeSaveRow, routeHint);
 
   const errorBox = el("div", "error-box");
   errorBox.hidden = true;
@@ -552,7 +574,10 @@ function buildHunterView() {
     controlPanel: panel,
     selectedInfo,
     playBtn,
+    playIcon,
+    playText,
     stopBtn,
+    stopText,
     errorBox,
     statusDot,
     statusText,
@@ -568,9 +593,8 @@ function buildHunterView() {
     routeSavedBtn,
     routeSeg,
     routeSelect,
+    routeNewBtn,
     routeDelete,
-    recordBtn,
-    routeStopBtn,
     routeSaveRow,
     routeName,
     saveRouteBtn,
@@ -591,7 +615,10 @@ function buildHunterView() {
     renderResults();
     input.focus();
   });
-  playBtn.addEventListener("click", startHuntFromUi);
+  playBtn.addEventListener("click", () => {
+    if (recordModeNow()) startRecordingFromUi();
+    else startHuntFromUi();
+  });
   histClear.addEventListener("click", () => {
     Promise.resolve()
       .then(() => api.clearHunts())
@@ -602,9 +629,13 @@ function buildHunterView() {
       .catch((err) => addLog(`Could not clear the past hunts: ${errText(err)}`));
   });
   stopBtn.addEventListener("click", () => {
-    Promise.resolve()
-      .then(() => api.stopHunt())
-      .catch((err) => addLog(`Could not stop: ${errText(err)}`));
+    if (state.recording.active) {
+      stopRecordingFromUi();
+    } else if (!recordModeNow()) {
+      Promise.resolve()
+        .then(() => api.stopHunt())
+        .catch((err) => addLog(`Could not stop: ${errText(err)}`));
+    }
   });
 
   // --- route recorder and walking mode ---
@@ -623,42 +654,18 @@ function buildHunterView() {
       })
       .catch((err) => setRouteNote(errText(err), true));
   });
-  recordBtn.addEventListener("click", () => {
+  routeNewBtn.addEventListener("click", () => {
+    const cancel = state.newRoute && !state.recording.active && !state.pendingRoute;
     Promise.resolve()
-      .then(() => api.startRecording())
+      .then(() => api.newRoute(!cancel))
       .then(() => {
-        state.recording = { active: true, seconds: 0, steps: 0 };
-        state.pendingRoute = null;
+        state.newRoute = !cancel;
         state.routeNote = "";
         state.routeNoteBad = false;
+        applyKeybindLabels();
         renderRoute();
-        startRecTicker();
       })
       .catch((err) => setRouteNote(errText(err), true));
-  });
-  routeStopBtn.addEventListener("click", () => {
-    stopRecTicker();
-    Promise.resolve()
-      .then(() => api.stopRecording())
-      .then((info) => {
-        state.recording = { active: false, seconds: 0, steps: 0 };
-        state.pendingRoute = {
-          seconds: Number(info && info.seconds) || 0,
-          steps: Number(info && info.steps) || 0,
-        };
-        const next = (state.routes.routes || []).length + 1;
-        routeName.value = `Route ${next}`;
-        state.routeNote = "";
-        state.routeNoteBad = false;
-        renderRoute();
-        if (typeof routeName.focus === "function") routeName.focus();
-        if (typeof routeName.select === "function") routeName.select();
-      })
-      .catch((err) => {
-        state.recording = { active: false, seconds: 0, steps: 0 };
-        state.pendingRoute = null;
-        setRouteNote(errText(err), true);
-      });
   });
   saveRouteBtn.addEventListener("click", () => {
     const name = routeName.value;
@@ -666,21 +673,26 @@ function buildHunterView() {
       .then(() => api.saveRecording(name))
       .then((view) => {
         state.pendingRoute = null;
+        state.newRoute = false;
         state.routeNote = "";
         state.routeNoteBad = false;
         onRoutesChanged(view);
+        applyKeybindLabels();
         addLog(`Saved route “${state.routes.selected}”. Walking is set to Saved route: the hunter walks it to the end, then hunts in the grass there.`);
       })
       .catch((err) => setRouteNote(errText(err), true));
   });
   discardRouteBtn.addEventListener("click", () => {
+    stopRecTicker();
     Promise.resolve()
       .then(() => api.cancelRecording())
       .catch(() => {});
     state.pendingRoute = null;
+    state.newRoute = false;
     state.recording = { active: false, seconds: 0, steps: 0 };
     state.routeNote = "";
     state.routeNoteBad = false;
+    applyKeybindLabels();
     renderRoute();
   });
   routeName.addEventListener("keydown", (e) => {
@@ -713,6 +725,9 @@ function onRoutesChanged(payload) {
     selected: String(payload.selected || ""),
     routes: Array.isArray(payload.routes) ? payload.routes : [],
   };
+  // A saved route picked or removed can switch the Start/Stop keys between
+  // Record/Stop recording and Play/Stop hunting.
+  applyKeybindLabels();
   renderRoute();
 }
 
@@ -721,6 +736,7 @@ async function pickRouteMode(mode, name) {
   const selected = name !== undefined ? name : state.routes.selected;
   try {
     const view = await api.selectRoute(mode, selected || "");
+    state.newRoute = false;
     state.routeNote = "";
     state.routeNoteBad = false;
     onRoutesChanged(view);
@@ -755,6 +771,73 @@ function startRecTicker() {
   }, 250);
 }
 
+// Start recording a route from the Record button (the same as the Start key).
+function startRecordingFromUi() {
+  Promise.resolve()
+    .then(() => api.startRecording())
+    .then(() => {
+      if (state.recording.active) return;
+      state.recording = { active: true, seconds: 0, steps: 0 };
+      state.pendingRoute = null;
+      state.routeNote = "";
+      state.routeNoteBad = false;
+      renderRoute();
+      startRecTicker();
+    })
+    .catch((err) => setRouteNote(errText(err), true));
+}
+
+// Stop recording from the Stop recording button (the same as the Stop key).
+function stopRecordingFromUi() {
+  stopRecTicker();
+  Promise.resolve()
+    .then(() => api.stopRecording())
+    .then((info) => onRoutePending(info))
+    .catch((err) => {
+      state.recording = { active: false, seconds: 0, steps: 0 };
+      state.pendingRoute = null;
+      setRouteNote(errText(err), true);
+    });
+}
+
+// The backend started or stopped the recorder (for example from the Start or
+// Stop key in Roblox).
+function onRecordingChanged(st) {
+  if (!st || typeof st !== "object") return;
+  if (st.recording) {
+    if (!state.recording.active) {
+      state.recording = { active: true, seconds: Number(st.seconds) || 0, steps: Number(st.steps) || 0 };
+      state.pendingRoute = null;
+      state.routeNote = "";
+      state.routeNoteBad = false;
+      startRecTicker();
+      renderRoute();
+    }
+  } else if (state.recording.active) {
+    stopRecTicker();
+    state.recording = { active: false, seconds: 0, steps: 0 };
+    renderRoute();
+  }
+}
+
+// A recording was stopped and waits for a name (pressed Stop key in Roblox).
+function onRoutePending(info) {
+  stopRecTicker();
+  state.recording = { active: false, seconds: 0, steps: 0 };
+  state.pendingRoute = {
+    seconds: Number(info && info.seconds) || 0,
+    steps: Number(info && info.steps) || 0,
+  };
+  const next = (state.routes.routes || []).length + 1;
+  if (els.routeName) els.routeName.value = `Route ${next}`;
+  state.routeNote = "";
+  state.routeNoteBad = false;
+  applyKeybindLabels();
+  renderRoute();
+  if (els.routeName && typeof els.routeName.focus === "function") els.routeName.focus();
+  if (els.routeName && typeof els.routeName.select === "function") els.routeName.select();
+}
+
 function renderRoute() {
   if (!els.routeBox) return;
   const r = state.routes || { mode: "grass", selected: "", routes: [] };
@@ -762,12 +845,49 @@ function renderRoute() {
   const mode = r.mode === "route" && routes.length ? "route" : "grass";
   const recording = !!state.recording.active;
   const pending = !!state.pendingRoute;
+  // "New route" armed: the big buttons stay Record / Stop recording through
+  // the pending name and save step. `arming` is the moment before recording.
+  const newRoute = !!state.newRoute;
+  const arming = newRoute && !recording && !pending;
+  // Record/Stop recording instead of Play/Stop when no saved route is
+  // selected, or while a new route is being added.
+  const rec = recording || newRoute || !r.selected;
+  const running = !!state.hunt.running;
+  const busy = recording || pending || arming;
+  const { start, stop } = keyNames();
+
+  if (els.playText && els.stopText) {
+    els.playText.textContent = rec ? "Record" : "Play";
+    els.playIcon.innerHTML = rec ? icons.record : icons.play;
+    els.stopText.textContent = rec ? "Stop recording" : "Stop";
+    els.playBtn.parentElement.classList.toggle("record-mode", rec);
+    els.playBtn.classList.toggle("record", rec);
+    els.playBtn.disabled = recording || pending || running || (!rec && !selectedEntries().length);
+    els.stopBtn.disabled = rec ? !recording : !running;
+  }
 
   els.routeGrassBtn.className = `seg${mode === "grass" ? " active" : ""}`;
   els.routeGrassBtn.setAttribute("aria-pressed", mode === "grass" ? "true" : "false");
   els.routeSavedBtn.className = `seg${mode === "route" ? " active" : ""}`;
   els.routeSavedBtn.setAttribute("aria-pressed", mode === "route" ? "true" : "false");
-  els.routeState.textContent = mode === "route" ? `Saved route: ${r.selected}` : "In the grass";
+  els.routeState.title = recording
+    ? "Recording…"
+    : pending
+      ? "New route recorded"
+      : arming
+        ? "New route"
+        : r.selected
+          ? `Saved route: ${r.selected}`
+          : "No saved route yet";
+  els.routeState.textContent = recording
+    ? "Recording…"
+    : pending
+      ? "New route recorded"
+      : arming
+        ? "New route"
+        : r.selected
+          ? `Saved route: ${r.selected}`
+          : "No saved route yet";
 
   els.routeSelect.replaceChildren();
   if (!routes.length) {
@@ -782,31 +902,32 @@ function renderRoute() {
       els.routeSelect.append(option);
     }
   }
-  els.routeSelect.disabled = recording || pending || !routes.length;
+  els.routeSelect.disabled = busy || !routes.length;
   els.routeDelete.hidden = !routes.length;
-  els.routeDelete.disabled = recording || pending;
-  els.routeGrassBtn.disabled = recording || pending;
-  els.routeSavedBtn.disabled = recording || pending || !routes.length;
-  els.routeSeg.classList.toggle("disabled", recording || pending);
-
-  els.recordBtn.hidden = recording || pending;
-  els.recordBtn.disabled = !!state.hunt.running;
-  els.routeStopBtn.hidden = !recording;
+  els.routeDelete.disabled = busy;
+  els.routeNewBtn.textContent = arming ? "Cancel new route" : "New route";
+  els.routeNewBtn.disabled = recording || pending || running;
+  els.routeNewBtn.classList.toggle("cancel", arming);
+  els.routeGrassBtn.disabled = busy;
+  els.routeSavedBtn.disabled = busy || !routes.length;
+  els.routeSeg.classList.toggle("disabled", busy);
   els.routeSaveRow.hidden = !pending;
 
   let hint = "";
   if (recording) {
-    hint = `Recording… ${(Number(state.recording.seconds) || 0).toFixed(1)} s, ${Number(state.recording.steps) || 0} steps. Walk in Roblox now; hold the right mouse button to turn the camera.`;
+    hint = `Recording… ${(Number(state.recording.seconds) || 0).toFixed(1)} s, ${Number(state.recording.steps) || 0} steps. Walk in Roblox now; hold the right mouse button to turn the camera. Press ${stop} to stop.`;
   } else if (pending) {
     hint = `Recorded ${(Number(state.pendingRoute.seconds) || 0).toFixed(1)} s (${Number(state.pendingRoute.steps) || 0} steps). Give it a name and press Save route.`;
   } else if (state.routeNote) {
     hint = state.routeNote;
+  } else if (arming) {
+    hint = `New route: press ${start} (Record) in Roblox to start recording, walk from your start spot to the grass patch, then press ${stop} to stop and save it. Hold the right mouse button to turn the camera.`;
   } else if (!routes.length) {
-    hint = "In the grass: short steps with a walk back to the spot every few seconds. Or record your own path to a far grass patch: press Record route, walk it in Roblox yourself, then stop and save. The hunter walks it once, then hunts in the grass there.";
+    hint = `No saved route yet: ${start} records a route and ${stop} stops it. Walk from your start spot to the grass patch in Roblox while recording, then save it. The hunter walks it once, then hunts in the grass there.`;
   } else if (mode === "route") {
-    hint = `The hunter walks “${r.selected}” to the end, then hunts in the grass there. It still stops for ! and clock markers; after a battle or marker it starts the current route step again.`;
+    hint = `The hunter walks “${r.selected}” to the end, then hunts in the grass there. On the way it walks to ! and clock markers, then repeats the same moves in reverse to get back on the route and carries on.`;
   } else {
-    hint = "In the grass: short grass steps with a walk back to the spot every few seconds.";
+    hint = "In the grass: short grass steps with a walk back to the spot every few seconds. Press New route to record walking to another spot.";
   }
   els.routeHint.textContent = hint;
   els.routeHint.classList.toggle("error", !!state.routeNoteBad);
@@ -1510,6 +1631,8 @@ async function init() {
     if (settingsPage) settingsPage.onExternalChange(payload);
   });
   await subscribe("routes-changed", onRoutesChanged);
+  await subscribe("recording-changed", onRecordingChanged);
+  await subscribe("route-pending", onRoutePending);
   await loadRoutes();
   await subscribe("view-changed", (payload) => {
     const v = payload && typeof payload === "object" ? payload.view : payload;

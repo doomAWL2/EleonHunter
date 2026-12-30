@@ -9,7 +9,7 @@ use crate::name;
 use crate::rng::Rng;
 use crate::route::RouteStep;
 use crate::sound;
-use crate::trail::Trail;
+use crate::trail::{Step, Trail};
 use crate::vision::{self, Frame};
 use crate::win::{audio, input, ocr, power, screen};
 
@@ -233,6 +233,13 @@ struct Hunt {
     route_announced: bool,
     /// True after the last route step: grass pacing takes over at that spot.
     route_finished: bool,
+    /// Moves to replay (opposite keys, opposite turns) to walk back to the
+    /// saved route after a marker or clock took the hunter off it.
+    route_detour: Vec<Step>,
+    /// Time left of the route step that was cut short by leaving the route.
+    route_resume: Option<Duration>,
+    /// True while the hunter is off the saved route and still has to walk back.
+    route_off: bool,
     /// Last time the user touched the keyboard or mouse.
     last_user: Instant,
     /// Last time the anti-AFK Jump was pressed.
@@ -270,6 +277,9 @@ impl Hunt {
             route_len: Duration::ZERO,
             route_announced: false,
             route_finished: false,
+            route_detour: Vec::new(),
+            route_resume: None,
+            route_off: false,
             last_user: now,
             last_afk: now,
             seen_input: input::last_input_tick(),
@@ -462,6 +472,77 @@ impl Hunt {
         }
     }
 
+    /// Walk back to the saved route after a marker or clock took the hunter
+    /// off it: the moves walked since leaving the route are replayed newest
+    /// first with the keys swapped (W↔S, A↔D) and the camera turns reversed.
+    /// Then the route step that was cut short carries on for the time it had
+    /// left. Returns a Run button when a battle starts on the way back; the
+    /// rest of the way back is kept for after that battle.
+    fn return_to_route(&mut self) -> Result<Option<ocr::Word>, Halt> {
+        self.stop_moving();
+        if self.route_detour.is_empty() {
+            // First call after leaving the route: take the moves out of the
+            // trail, so the way back itself is not recorded as a detour.
+            self.route_detour = self.trail.undo_plan();
+            self.trail.clear(Instant::now());
+        }
+        let mut checked = Instant::now() - Duration::from_secs(1);
+        while !self.route_detour.is_empty() {
+            self.check()?;
+            let step = self.route_detour[0].clone();
+            if step.turn != 0 {
+                input::right_down();
+                self.turning = true;
+                input::move_rel(step.turn, 0);
+                // The turn is made once; do not make it again after a battle.
+                self.route_detour[0].turn = 0;
+            }
+            self.hold(&step.keys);
+            let until = Instant::now() + Duration::from_secs_f32(step.seconds.max(0.0));
+            while Instant::now() < until {
+                self.check()?;
+                if checked.elapsed().as_secs_f32() > 0.4 {
+                    checked = Instant::now();
+                    if let Some(run) = self.find_run() {
+                        // Battle on the way back: keep the time left of this
+                        // move for later.
+                        let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                        self.route_detour[0].seconds = left;
+                        self.stop_moving();
+                        return Ok(Some(run));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            self.route_detour.remove(0);
+        }
+        self.stop_moving();
+        self.route_off = false;
+        self.trail.clear(Instant::now());
+        self.log("Back on the saved route.");
+        self.resume_route_step(Instant::now());
+        Ok(None)
+    }
+
+    /// Carry on with the route step that was cut short when a marker or
+    /// clock took the hunter off the route. Its camera turn was made when the
+    /// step started, so only its keys are held again, for the time left.
+    fn resume_route_step(&mut self, now: Instant) {
+        let Some(left) = self.route_resume.take() else {
+            return;
+        };
+        if !self.route_pending() {
+            return;
+        }
+        let step = self.route[self.route_at].clone();
+        self.hold(&step.keys);
+        self.route_len = left;
+        self.route_started = Some(now);
+        if self.route_len.is_zero() {
+            self.route_len = Duration::from_millis(1);
+        }
+    }
+
     /// Let go of the keys of a pacing step when its short time is over.
     fn end_pace(&mut self, now: Instant) {
         if let Some(stop) = self.pace_stop {
@@ -592,20 +673,31 @@ impl Hunt {
         Ok(None)
     }
 
-    /// Click a point the way the original did: move, wiggle a little, click,
-    /// then move the mouse away so it does not hover over buttons.
+    /// Click a point: move there, give the game a little longer to catch up,
+    /// move the mouse a few pixels and straight back to the same spot (Roblox
+    /// often ignores a click without movement), press the left button, then
+    /// move the mouse away so it does not hover over buttons.
     fn press(&self, x: i32, y: i32) -> Result<(), Halt> {
         self.check()?;
         input::move_to(x, y);
-        std::thread::sleep(Duration::from_millis(100));
-        input::move_rel(2, 2); // Roblox often ignores a click without movement
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(180));
+        input::move_rel(3, 0);
+        std::thread::sleep(Duration::from_millis(90));
+        input::move_rel(-3, 0);
+        std::thread::sleep(Duration::from_millis(140));
         input::left_down();
-        std::thread::sleep(Duration::from_millis(80));
+        std::thread::sleep(Duration::from_millis(90));
         input::left_up();
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(150));
         input::move_to(x, (y - 300).max(50));
         Ok(())
+    }
+
+    /// Click the middle of a word's box (a button found by OCR on screen),
+    /// so Yes, Continue and Run are hit in the middle and not on the side.
+    fn press_word(&self, word: &ocr::Word) -> Result<(), Halt> {
+        let (x, y) = word.center();
+        self.press(x, y)
     }
 
     /// Read the Eleon's name from the "Are you sure you want to run away
@@ -750,6 +842,7 @@ impl Hunt {
                 }
             }
             if self.options.walk_back
+                && !self.route_off
                 && now.duration_since(self.last_normal).as_secs_f32() > self.options.walk_back_seconds
             {
                 let minutes = (self.options.walk_back_seconds / 60.0).round().max(1.0) as u32;
@@ -818,10 +911,21 @@ impl Hunt {
                     if !is_timer {
                         self.timer_until = None;
                     }
+                    if self.route_pending() && !self.route_finished && !self.route_off {
+                        // Leave the saved route to walk to the marker. The
+                        // moves walked from here on are recorded and replayed
+                        // in reverse afterwards, so the hunter stands on the
+                        // route spot again before it carries on.
+                        self.route_resume = self
+                            .route_started
+                            .map(|started| self.route_len.saturating_sub(now.duration_since(started)));
+                        self.route_off = true;
+                        self.hold(&[]);
+                        self.turn_camera(false, 0.0);
+                        self.trail.clear(now);
+                    }
                     self.turn_camera(false, 0.0);
                     self.pace_stop = None;
-                    // A marker or battle takes over; the route step starts
-                    // again once the marker is done.
                     self.route_started = None;
                     keys = vision::towards(marker_x, marker_y);
                     seen = now;
@@ -869,6 +973,16 @@ impl Hunt {
                         self.hold(&keys);
                     } else {
                         before = None;
+                        if self.route_off {
+                            // The marker is gone (or its battle is over): walk
+                            // the recorded moves back to the route, then carry
+                            // on with the saved route.
+                            if let Some(run) = self.return_to_route()? {
+                                return Ok(run);
+                            }
+                            last = Instant::now();
+                            continue;
+                        }
                         if self.pace_stop.is_none() && !self.route_pending() {
                             // Let go of the keys used to walk toward a lost marker.
                             self.hold(&[]);
@@ -957,8 +1071,8 @@ impl Hunt {
 
     fn click_continue(&mut self, mut cont: ocr::Word) -> Result<bool, Halt> {
         for _ in 0..12 {
-            std::thread::sleep(Duration::from_millis(600));
-            self.press(cont.x, cont.y)?;
+            std::thread::sleep(Duration::from_millis(700));
+            self.press_word(&cont)?;
             std::thread::sleep(Duration::from_millis(1200));
             match self.find_continue() {
                 None => {
@@ -981,8 +1095,11 @@ impl Hunt {
         // Press No: keep the box open for the player.
         let scale = self.screen.1 as f32 / 1080.0;
         let (nx, ny) = match self.find_no(yes) {
-            Some(no) => (no.x, no.y),
-            None => (yes.x - (393.0 * scale) as i32, yes.y),
+            Some(no) => no.center(),
+            None => {
+                let (yx, yy) = yes.center();
+                (yx - (393.0 * scale) as i32, yy)
+            }
         };
         self.press(nx, ny)?;
         self.stop_moving();
@@ -1004,7 +1121,7 @@ impl Hunt {
             for retry in 0..8 {
                 self.check()?;
                 if let Some(button) = run.take() {
-                    self.press(button.x, button.y)?;
+                    self.press_word(&button)?;
                 }
                 yes = self.wait_word(YES_AREA, "yes", 2.5)?;
                 if yes.is_some() {
@@ -1090,7 +1207,11 @@ impl Hunt {
             if attempt == 0 && !name.is_empty() && !enraged {
                 // This is a normal encounter: remember this spot to come back to.
                 self.last_normal = Instant::now();
-                self.clear_home();
+                // While off the saved route the trail holds the way back to
+                // the route; keep it.
+                if !self.route_off {
+                    self.clear_home();
+                }
             }
             if !name.is_empty() {
                 let (_, score) = self.closest_target(&name);
@@ -1162,7 +1283,7 @@ impl Hunt {
             }
 
             // Wrong Eleon: run away and get back to the grass.
-            self.press(yes.x, yes.y)?;
+            self.press_word(&yes)?;
             std::thread::sleep(Duration::from_secs(2));
             let end = Instant::now() + Duration::from_secs(25);
             let mut cont: Option<ocr::Word> = None;
@@ -1189,7 +1310,7 @@ impl Hunt {
                 // Nothing came up after Yes: the click may have missed or the
                 // game lagged. If the box is still open, press Yes again.
                 if let Some(again) = self.wait_word(YES_AREA, "yes", 1.0)? {
-                    self.press(again.x, again.y)?;
+                    self.press_word(&again)?;
                     std::thread::sleep(Duration::from_secs(2));
                     if let Some(found) = self.find_continue() {
                         if self.click_continue(found)? {

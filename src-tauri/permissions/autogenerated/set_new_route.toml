@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-new-route"
+description = "Enables the set_new_route command without any pre-configured scope."
+commands.allow = ["set_new_route"]
+
+[[permission]]
+identifier = "deny-set-new-route"
+description = "Denies the set_new_route command without any pre-configured scope."
+commands.deny = ["set_new_route"]

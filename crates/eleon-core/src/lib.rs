@@ -21,7 +21,7 @@ pub use engine::{start, start_with, HuntControl, HuntEvent, HuntOptions};
 
 /// Route recorder (the user walks, the app writes the steps down).
 #[cfg(windows)]
-pub use win::recorder::{cancel_recording, recording_status, start_recording, take_recording};
+pub use win::recorder::{cancel_recording, recording_status, set_ignored_keys, start_recording, take_recording};
 
 #[cfg(not(windows))]
 mod recorder_stub {
@@ -37,13 +37,15 @@ mod recorder_stub {
 
     pub fn cancel_recording() {}
 
+    pub fn set_ignored_keys(_codes: &[u32]) {}
+
     pub fn recording_status() -> RecStatus {
         RecStatus::default()
     }
 }
 
 #[cfg(not(windows))]
-pub use recorder_stub::{cancel_recording, recording_status, start_recording, take_recording};
+pub use recorder_stub::{cancel_recording, recording_status, set_ignored_keys, start_recording, take_recording};
 
 /// Global keybind checks used by the app shell. `vk` is a Windows
 /// virtual-key code (for example 0x75 = F6); the user can change it in Settings.

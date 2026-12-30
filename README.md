@@ -5,6 +5,14 @@
 A desktop program for **Eleons** on Roblox that puts the Eleons wiki and a
 catch macro in one window.
 
+> **Eleon Hunter is a macro, not an exploit.** It sends normal keyboard and
+> mouse input (Windows `SendInput`) and reads the screen (pixels and Windows
+> OCR), the same way a person at the keyboard does. It does not inject code
+> into Roblox, does not hook Roblox or any other program, does not read or
+> write game memory, and uses no executors, scripts or game files. Everything
+> it knows comes from the screen and from the public wiki. It works nothing
+> like a Roblox exploit and cannot run scripts.
+
 - **Wiki** — loads <https://eleonadventure.com/> live in the app window. On any
   Eleon page that shows where it can be found in the wild, a
   **Hunt with Eleon Hunter** button appears. Press it and the Hunter page opens
@@ -17,17 +25,23 @@ catch macro in one window.
   **Pick up to 4 Eleons at once** as targets: click a card to add it, click it
   again (or press × in the Targets list) to take it out. The hunt stops for
   any of them.
-- **Saved routes and route recorder** — on the Hunter page, **Walking** can be
-  **In the grass** (the normal pacing) or **Saved route**. Press **Record
-  route**, walk the path yourself in Roblox (WASD and the mouse; hold the
-  right mouse button to turn the camera) from your start spot to the grass
-  patch, then press **Stop recording**, give the route a name and press
-  **Save route**. With **Saved route** on, the hunter walks that route once
-  and then hunts in the grass where it ends, like **In the grass** mode. It
-  still stops for **!** and clock markers on the way; after a battle or a
-  marker it starts the current route step again. Routes are saved in
-  `routes.json` (up to 30); pick one in the list, or press **Delete** to
-  remove it.
+- **Saved routes and route recorder** — the Hunter page has a **Saved
+  routes** box: the list of your routes, **New route** and **Delete**, plus
+  the walking choice **In the grass** (normal pacing) or **Saved route**.
+  Recording uses the Start and Stop keys (F6 and F7 by default) as **Record**
+  and **Stop recording**: with **no saved route selected** (for example on a
+  fresh install) the big buttons are **Record** and **Stop recording**, and
+  pressing **New route** makes them do that even when a saved route is picked.
+  Walk the path yourself in Roblox (WASD and the mouse; hold the right mouse
+  button to turn the camera) from your start spot to the grass patch, press
+  the Stop key, give the route a name and press **Save route**. With **Saved
+  route** on, the hunter walks that route once and then hunts in the grass
+  where it ends, like **In the grass** mode. If it sees a **!** or clock
+  marker on the way, it walks to it, and afterwards repeats the moves it made
+  off the route in reverse (opposite keys, opposite camera turns) to stand on
+  the route spot again, then carries on with the route step it was in. Routes
+  are saved in `routes.json` (up to 30); pick one in the list, or press
+  **Delete** to remove it.
 - **Shiny protection** — when the wild Eleon's name text says **Shiny**
   (also *Shiny Enraged* or *Enraged Shiny*), the hunt stops with the chime and
   keeps the battle box open for you, even if the Eleon is not one of your
@@ -62,11 +76,17 @@ catch macro in one window.
   taskbar while the wiki page is open.
 - **Wiki page controls** — on the Wiki page the top bar shows **Back**,
   **Reload** and **Open in browser** buttons for the live wiki page.
-- **Keybinds** — F6 starts and F7 stops by default. Change them in **Settings**:
-  click Change, press the new key (for example Numpad 3 or Page Down), then
-  press **Confirm** or **Cancel**. The new keys show in the top bar, the
-  Hunter buttons and the notes, and they are saved in `settings.ini`, so they
-  stay through updates.
+- **Keybinds (Start and Stop)** — F6 and F7 by default. What they do follows
+  the **Saved routes** box: with **no saved route selected** (or after **New
+  route**) the Start key records a route and the Stop key stops the recording;
+  with a saved route selected they start and stop the hunt. The big buttons
+  show the same (**Record** / **Stop recording** or **Play** / **Stop**).
+  Change the keys in **Settings**: click Change, press the new key (for example
+  Numpad 3 or Page Down), then press **Confirm** or **Cancel**. The new keys
+  show on the buttons and in the notes, and they work for recording too. The
+  recorder never writes the Start or Stop key into a route, whatever keys you
+  pick (even W, A, S or D). They are saved in `settings.ini`, so they stay
+  through updates.
 - **Tray icon** — the minimize button and the X button hide the window to the
   tray (both can be turned off in Settings). With **close to tray** off, the X
   button quits the app completely, tray icon and stats bar included. With
@@ -117,17 +137,27 @@ sprites from eleonadventure.com.
    - **Saved route instead:** with **Walking** set to **Saved route**, the
      hunter walks the saved steps in order from the start spot to the grass
      patch, once. After the last step it hunts in the grass there, the same as
-     **In the grass** mode. It still chases **!** and clock markers; after that
-     battle it starts the current route step again. Start the hunt where you
+     **In the grass** mode. If it sees a **!** or clock marker on the way, it
+     leaves the route and walks to it. Everything it walks from that moment on
+     (to the marker, through the battle and the cooldown) is remembered, and
+     when the marker is done it replays those moves newest first with the keys
+     swapped (W↔S, A↔D) and the camera turns reversed. That puts it back on
+     the route spot it left, then it finishes the part of the route step it
+     was in and carries on. A battle that starts on the way back pauses the
+     walk back; the rest is walked after that battle. Start the hunt where you
      started the recording, facing the same way.
-3. When a battle starts it clicks **Run**, then **Yes**. If the Yes box does
-   not show up, it clicks **Run** again (up to 8 tries). A one-letter OCR slip
-   on a button word (*Ves* for *Yes*, *Continuo* for *Continue*) still counts,
-   and each button area is read in a few image versions.
+3. When a battle starts it clicks **Run**, then **Yes**. It clicks the middle
+   of each button (the centre of the button text found by OCR), not its side:
+   the mouse moves there, waits a little longer, moves a few pixels and back,
+   then clicks. If the Yes box does not show up, it clicks **Run** again (up
+   to 8 tries). A one-letter OCR slip on a button word (*Ves* for *Yes*,
+   *Continuo* for *Continue*) still counts, and each button area is read in a
+   few image versions.
 4. It reads the Eleon's name from the *"Are you sure you want to run away
    from ...?"* box. If that text cannot be read, it reads the wild Eleon's
    name from the top-right battle panel instead.
-   - **Not your target:** it clicks **Yes**, clicks **Continue**, waits for the
+   - **Not your target:** it clicks **Yes**, clicks **Continue** (its middle,
+     with the same longer settle), waits for the
      cooldown (about 3.5 seconds) with short pacing steps on the grass so the
      game does not mark you as away, and starts again. The hunter knows the name of
      every catchable Eleon in your data file, so another Eleon that looks a bit
@@ -325,6 +355,12 @@ hunter (or a second tray icon).
 Game macros can look suspicious to scanners, so this project is built to be
 boring on purpose:
 
+- **A macro, not an exploit.** It clicks and presses keys with normal Windows
+  input (`SendInput`) and reads the screen with GDI and Windows OCR. It does
+  not inject code into any program, does not install a hook or a driver, does
+  not open another program's memory, does not use executors, scripts or
+  Roblox files, and cannot run code inside Roblox. It works like a person at
+  the keyboard who looks at the screen.
 - **Readable source.** Rust and plain JavaScript. No obfuscated code, no packed
   executable, no embedded binary blobs or base64 screenshots.
 - **Small, visible network use.** No analytics, no telemetry, no hidden
@@ -347,7 +383,8 @@ boring on purpose:
   `eleon-hunter-log-*.txt` logs in its data folder; the updater saves the setup
   file to `%TEMP%\EleonHunter-Setup-x64.exe` and runs it. Route recording uses
   Windows Raw Input to read WASD keys and mouse movement while you walk; it
-  only runs between **Record route** and **Stop recording**. The usernames
+  only runs while a route is recording (between **Record** and **Stop
+  recording**), and the Start and Stop keys are left out. The usernames
   in the Discord card are typed in Settings; the app does not read them from
   Roblox or game memory. It sends no Roblox password, cookie or token.
 - **Normal input only.** It sends ordinary keyboard and mouse input
@@ -413,15 +450,18 @@ recorder, WinHTTP webhook POST/GET) are type-checked with
 | Clock / countdown | A small white (or orange) clock or digit floating over green ground in the play area of the screen. White text, the HUD, tiny flowers and the player do not count. It is followed like the "!" while that spot is coming back. |
 | Grass | Green ground (short or tall), checked in 8 directions around the character, near and a bit further out. Stone, purple walls, tan paths, water and flowers do not count. |
 | Stay in the patch | Pacing is short steps with rests, on green ground only; the camera turns only while standing still. Every few seconds the hunter replays its steps backwards to the spot it came from. |
-| Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
+| Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; the click goes to the centre of the word's box (middle of the button, not its side) after a longer settle: move there, wait, wiggle a few pixels and back, click. |
 | Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |
 | Shiny | The word *Shiny* before the name (in the run-away box or the top-right battle panel, in any order with *Enraged*); the target match uses the name without *Shiny* and *Enraged*. Eleon Hunter cannot read the game model's skin (that needs game memory), so it cannot spot a shiny that has no *Shiny* text on screen. |
-| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The hunter replays them once with the same key and mouse input it uses for walking, then hunts in the grass at the end; after a battle or marker the current step starts again. |
+| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The Start and Stop keys from Settings are never written into a route. The hunter replays the steps once with the same key and mouse input it uses for walking, then hunts in the grass at the end. If a **!** or clock marker takes it off the route, it records the moves it makes and replays them in reverse (opposite keys, opposite camera turns) to return to the route spot, then carries on with the step it was in. A battle that starts while it simply walks the route starts the current route step again after the battle. |
 | Stuck | Small screenshots are compared once per second; no change means it backs off. If it keeps hitting the same wall, it turns the camera and walks another way for a moment. |
 
-The auto-walk never claims to be perfect. If something on screen cannot be
-read, the macro stops and tells you why instead of clicking blindly. A short
+The auto-walk never claims to be perfect: the route walk back puts the hunter
+back on the recorded spot only as long as the game moves the same way it did
+when the moves were recorded, and the game can still block a step, a lag
+spike or a respawn can move you. If something on screen cannot be read, the
+macro stops and tells you why instead of clicking blindly. A short
 screen capture error (a fullscreen switch, a locked screen) is retried for a
 few seconds before the hunt gives up, and an unexpected error inside the hunt
 releases every key and mouse button.

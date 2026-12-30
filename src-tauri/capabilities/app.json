@@ -37,6 +37,7 @@
     "allow-select-route",
     "allow-save-log",
     "allow-test-webhook",
-    "allow-save-names"
+    "allow-save-names",
+    "allow-set-new-route"
   ]
 }

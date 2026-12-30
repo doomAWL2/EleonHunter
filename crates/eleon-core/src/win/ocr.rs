@@ -30,6 +30,14 @@ pub struct Word {
     pub h: i32,
 }
 
+impl Word {
+    /// The middle of the word's box. A click there lands on the middle of a
+    /// button, not on its side.
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.w / 2, self.y + self.h / 2)
+    }
+}
+
 /// Read all words in a frame.
 pub fn words(frame: &Frame) -> Result<Vec<Word>, String> {
     if frame.width == 0 || frame.height == 0 {

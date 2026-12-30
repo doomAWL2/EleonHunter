@@ -222,7 +222,7 @@ pub fn add_route(file: &RoutesFile, name: &str, steps: &[RouteStep], created: u6
     let steps = clean_steps(steps);
     if steps.is_empty() || total_seconds(&steps) < 0.2 {
         return Err(
-            "Nothing was recorded. Press Record route, walk in Roblox (hold the right mouse button to turn the camera), then stop.".to_string(),
+            "Nothing was recorded. Press the Start key (Record), walk in Roblox (hold the right mouse button to turn the camera), then press the Stop key.".to_string(),
         );
     }
     let mut next = file.clone();

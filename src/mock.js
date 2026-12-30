@@ -70,6 +70,7 @@ export function createMock() {
   let routes = loadMockRoutes();
   let pendingRoute = null;
   let recording = null;
+  let newRouteArmed = false;
 
   function loadMockRoutes() {
     try {
@@ -357,7 +358,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.2";
+      return "0.5.3";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -365,14 +366,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.2",
-          latest: "0.5.3",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.3/EleonHunter-Setup-x64.exe",
+          current: "0.5.3",
+          latest: "0.5.4",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.4/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.2", latest: "0.5.2", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.3", latest: "0.5.3", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -400,8 +401,10 @@ export function createMock() {
     },
     async startRecording() {
       if (state.running) throw new Error("Stop the hunt before you record a route.");
+      if (recording) throw new Error("Already recording a route.");
       recording = { startedAt: Date.now() };
       pendingRoute = null;
+      emit("recording-changed", { recording: true, seconds: 0, steps: 0 });
       return null;
     },
     async getRecording() {
@@ -413,8 +416,11 @@ export function createMock() {
       if (!recording) throw new Error("Nothing was recorded yet.");
       const seconds = (Date.now() - recording.startedAt) / 1000;
       recording = null;
+      emit("recording-changed", { recording: false, seconds: 0, steps: 0 });
       if (seconds < 0.6) {
-        throw new Error("Nothing was recorded. Press Record route, walk in Roblox (hold the right mouse button to turn the camera), then stop.");
+        throw new Error(
+          `Nothing was recorded. Press ${settings.startKey.label} to record, walk in Roblox (hold the right mouse button to turn the camera), then press ${settings.stopKey.label} to stop.`
+        );
       }
       // Preview: turn the recorded time into a short make-believe route.
       const walk = Math.min(3, Math.max(0.3, seconds / 3));
@@ -425,7 +431,21 @@ export function createMock() {
       ];
       const total = steps.reduce((sum, s) => sum + s.seconds, 0);
       pendingRoute = { seconds: Math.round(total * 10) / 10, steps: steps.length, list: steps };
-      return { seconds: pendingRoute.seconds, steps: pendingRoute.steps };
+      const info = { seconds: pendingRoute.seconds, steps: pendingRoute.steps };
+      emit("route-pending", info);
+      return info;
+    },
+    async newRoute(armed) {
+      if (armed) {
+        if (state.running) throw new Error("Stop the hunt before you record a route.");
+        if (recording) throw new Error("Already recording a route.");
+        if (pendingRoute) throw new Error("Save or discard the recorded route first.");
+      } else if (recording) {
+        recording = null;
+        emit("recording-changed", { recording: false, seconds: 0, steps: 0 });
+      }
+      newRouteArmed = !!armed;
+      return null;
     },
     async saveRecording(name) {
       if (!pendingRoute) throw new Error("Record a route first, then save it.");
@@ -442,6 +462,7 @@ export function createMock() {
       routes.selected = clean;
       routes.mode = "route";
       pendingRoute = null;
+      newRouteArmed = false;
       saveMockRoutes();
       const out = routesView();
       emit("routes-changed", out);
@@ -450,6 +471,8 @@ export function createMock() {
     async cancelRecording() {
       recording = null;
       pendingRoute = null;
+      newRouteArmed = false;
+      emit("recording-changed", { recording: false, seconds: 0, steps: 0 });
     },
     async deleteRoute(name) {
       const wanted = String(name || "").trim().toLowerCase();
@@ -476,6 +499,7 @@ export function createMock() {
       } else {
         routes.mode = "grass";
       }
+      newRouteArmed = false;
       saveMockRoutes();
       const out = routesView();
       emit("routes-changed", out);
@@ -556,10 +580,17 @@ export function createMock() {
 
   window.addEventListener("keydown", (e) => {
     const code = Number(e.keyCode || 0);
+    const recordMode = newRouteArmed || !routes.selected;
     if (code === Number(settings.startKey.code)) {
       e.preventDefault();
       if (view !== "hunter") {
-        log(`${settings.startKey.label} works on the Hunter page. Pick an Eleon there first.`);
+        log(
+          recordMode
+            ? `${settings.startKey.label} records a route on the Hunter page. Open Hunter first.`
+            : `${settings.startKey.label} works on the Hunter page. Pick an Eleon there first.`
+        );
+      } else if (recordMode) {
+        if (!state.running) mock.startRecording().catch((err) => log(err.message || String(err)));
       } else if (!state.armed || !state.targets.length) {
         log(`Select a catchable Eleon first, then press ${settings.startKey.label}.`);
       } else if (!state.running) {
@@ -567,7 +598,11 @@ export function createMock() {
       }
     } else if (code === Number(settings.stopKey.code)) {
       e.preventDefault();
-      mock.stopHunt();
+      if (recording) {
+        mock.stopRecording().catch((err) => log(err.message || String(err)));
+      } else if (!recordMode) {
+        mock.stopHunt();
+      }
     }
   });
   document.addEventListener("fullscreenchange", () => {

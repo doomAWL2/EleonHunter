@@ -82,6 +82,7 @@ const real = {
   selectRoute: (mode, name) => invokeReal("select_route", { mode: String(mode ?? "grass"), name: String(name ?? "") }),
   saveLog: (text) => invokeReal("save_log", { text: String(text ?? "") }),
   testWebhook: (url) => invokeReal("test_webhook", { url: String(url ?? "") }),
+  newRoute: (armed) => invokeReal("set_new_route", { armed: !!armed }),
   saveNames: (discordName, robloxName, discordId) =>
     invokeReal("save_names", {
       discordName: String(discordName ?? ""),

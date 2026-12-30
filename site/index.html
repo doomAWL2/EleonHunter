@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Eleon Hunter: a Windows app that shows the Eleons wiki and catches wild Eleons for you." />
+    <meta name="description" content="Eleon Hunter: a Windows macro that shows the Eleons wiki and catches wild Eleons for you by reading the screen. A macro, not an exploit: no memory reading, no injection, no scripts." />
     <meta property="og:title" content="Eleon Hunter — download for Windows" />
     <meta property="og:description" content="Download the installer or the portable zip. Free software for Windows 10 / 11." />
     <meta property="og:type" content="website" />
@@ -183,11 +183,30 @@
         width: 100%;
         height: auto;
       }
+      .notice {
+        margin-top: 34px;
+        padding: 16px 20px 17px;
+        border-radius: 16px;
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        background: rgba(56, 189, 248, 0.08);
+      }
+      .notice strong {
+        display: block;
+        font-size: 15.5px;
+        font-weight: 800;
+        color: #e8f6ff;
+        margin-bottom: 5px;
+      }
+      .notice p {
+        margin: 0;
+        font-size: 13.5px;
+        color: #c3cee0;
+      }
       .cards {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 14px;
-        margin-top: 40px;
+        margin-top: 26px;
       }
       .card {
         padding: 18px 18px 16px;
@@ -267,7 +286,7 @@
           <h1>Catch wild Eleons while you relax.</h1>
           <p class="lead">
             Eleon Hunter is a Windows app with the Eleons wiki and a catch macro in one window. It walks to wild
-            Eleons, runs from the wrong ones, and stops with a chime when your target shows up.
+            Eleons, runs from the wrong ones, and stops with a chime when your target shows up. It is a macro, not an exploit.
           </p>
           <div class="buttons">
             <a class="btn primary" href="https://github.com/doomAWL2/EleonHunter/releases/latest/download/EleonHunter-Setup-x64.exe">
@@ -293,6 +312,16 @@
         </div>
       </section>
 
+      <section class="notice" aria-label="A macro, not an exploit">
+        <strong>Eleon Hunter is a macro, not an exploit.</strong>
+        <p>
+          It sends normal keyboard presses and mouse clicks and reads the screen (pixels and Windows OCR), the same way a person
+          at the keyboard does. It does not inject code into Roblox, does not hook Roblox or any other program, does not read or
+          write game memory, and uses no executors, scripts or game files. It works nothing like a Roblox exploit and cannot run
+          scripts. Everything it knows comes from the screen and from the public wiki.
+        </p>
+      </section>
+
       <section class="cards">
         <div class="card">
           <div class="ico">
@@ -306,7 +335,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7" /><path d="M12 2.5V6M12 18v3.5M2.5 12H6M18 12h3.5" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /></svg>
           </div>
           <h2>All 51 catchable Eleons</h2>
-          <p>Sorted by rarity and name. Pick up to 2 types, click rarities on or off, and press Play. Start and Stop keys can be changed in Settings.</p>
+          <p>Sorted by rarity and name. Pick up to 2 types, click rarities on or off, and press Play. With no saved route selected, F6 and F7 record and stop a route; both keys can be changed in Settings.</p>
         </div>
         <div class="card">
           <div class="ico">
@@ -329,7 +358,8 @@
         </p>
         <p>
           Run Roblox as a normal user (not as administrator) and keep the game in front while hunting. Use the macro at your own
-          risk. Not affiliated with Eleon Co. or Eleons Wiki.
+          risk. Eleon Hunter is a macro, not an exploit: it does not read game memory, hook or inject into Roblox, or run scripts.
+          Not affiliated with Eleon Co. or Eleons Wiki.
         </p>
       </footer>
     </div>
