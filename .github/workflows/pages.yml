@@ -1,7 +1,6 @@
 name: Publish download page
 
-# Builds the small download page in `site/` and puts it on GitHub Pages:
-# https://doomawl2.github.io/EleonHunter/
+# Builds the small download page in `site/` and puts it on GitHub Pages.
 
 on:
   push:

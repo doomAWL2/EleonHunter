@@ -1,6 +1,6 @@
 # Eleon Hunter
 
-**Download page:** <https://doomawl2.github.io/EleonHunter/> — Installer, Portable zip and a link to this source code.
+**Download page:** [Installer, Portable zip and a link to this source code](https://doomawl2.github.io/EleonHunter/).
 
 A desktop program for **Eleons** on Roblox that puts the Eleons wiki and a
 catch macro in one window.
@@ -56,10 +56,9 @@ catch macro in one window.
   an Eleon is found, the message is a card with the Eleon's sprite (the same
   wiki link the Hunter list uses), rarity, place, encounters, time and
   “found by” you. Your Roblox display name is looked up on the Roblox website
-  and shown as Display[Username], for example `Doom[DoomSeemsDoomed]`. When
-  the app can find your Discord user from your username (or you add your
-  Discord user ID), the found and paused messages ping you. **Test webhook**
-  sends one message right away.
+  and shown as Display[Username]. When the app can find your Discord user
+  from your username (or you add your Discord user ID), the found and paused
+  messages ping you. **Test webhook** sends one message right away.
 - **Save log** — the **Save log** button above the Activity log writes the log
   to `eleon-hunter-log-*.txt` in the app data folder and shows the full path.
 - **Hunt stats and past hunts** — a small always-on-top bar over the game
@@ -295,11 +294,10 @@ The **Settings** page (in the sidebar and in the tray menu) has five cards:
   **Save URL** and **Test webhook**, and your names with **Save names**:
   **Your Discord username** (pinged in the found and paused messages when the
   app can find your Discord user), **Your Roblox username** (the app looks up
-  your display name on the Roblox website and shows you as
-  Display[Username], for example `Doom[DoomSeemsDoomed]`), and **Discord user
-  ID** (optional; only needed when the ping does not work). Names are not
-  case sensitive: `doomseemsdoomed` is the same as `DoomSeemsDoomed`. Only
-  Discord webhook links (`https://discord.com/api/webhooks/…`) are saved. In
+  your display name on the Roblox website and shows you as Display[Username]),
+  and **Discord user ID** (optional; only needed when the ping does not work).
+  Names are not case sensitive. Only Discord webhook links
+  (`https://discord.com/api/webhooks/…`) are saved. In
   Discord: Edit Channel, Integrations, Webhooks, New Webhook, Copy Webhook
   URL. For the ID: in Discord turn on Settings, Advanced, Developer Mode,
   right-click your name, Copy User ID. The app never reads your names from
@@ -368,10 +366,10 @@ boring on purpose:
   webview loading eleonadventure.com (with its fonts/ads, like a normal
   browser), the Hunter loading the sprite images linked in `eleons.json` from
   eleonadventure.com, the updater: it asks GitHub for the latest release of
-  this repository, and only accepts a setup file whose link starts with
-  `https://github.com/doomAWL2/EleonHunter/releases/download/`, the Roblox
-  website (`users.roblox.com`) when you press **Save names** with a Roblox
-  username, to read its public display name, and, only when you turn on
+  this repository, and only accepts a setup file whose link starts with the
+  release download address of this repository (`…/releases/download/`), the
+  Roblox website (`users.roblox.com`) when you press **Save names** with a
+  Roblox username, to read its public display name, and, only when you turn on
   Discord alerts and save a webhook URL, the hunt reports to that Discord
   webhook (`discord.com`, `discordapp.com`, `canary.discord.com` or
   `ptb.discord.com`) plus, when you set a Discord username, the Discord API

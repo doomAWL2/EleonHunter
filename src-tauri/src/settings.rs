@@ -537,8 +537,8 @@ mod tests {
         s.discord_alerts = true;
         s.discord_webhook = "https://discord.com/api/webhooks/42/abc_DEF-123".to_string();
         s.discord_name = "Ash_01".to_string();
-        s.roblox_name = "DoomSeemsDoomed".to_string();
-        s.roblox_display = "Doom".to_string();
+        s.roblox_name = "Username".to_string();
+        s.roblox_display = "Display".to_string();
         s.discord_id = "123456789012345678".to_string();
         s.rarity_targets = vec!["rare".to_string(), "mythical".to_string()];
         s.overlay = false;
@@ -556,8 +556,8 @@ mod tests {
         assert!(!back.shiny_alert && back.discord_alerts);
         assert_eq!(back.discord_webhook, "https://discord.com/api/webhooks/42/abc_DEF-123");
         assert_eq!(back.discord_name, "Ash_01");
-        assert_eq!(back.roblox_name, "DoomSeemsDoomed");
-        assert_eq!(back.roblox_display, "Doom");
+        assert_eq!(back.roblox_name, "Username");
+        assert_eq!(back.roblox_display, "Display");
         assert_eq!(back.discord_id, "123456789012345678");
         assert_eq!(back.rarity_targets, vec!["rare".to_string(), "mythical".to_string()]);
         assert!(!back.overlay);
@@ -580,14 +580,14 @@ mod tests {
     #[test]
     fn names_are_cleaned() {
         let mut s = Settings::default();
-        s.discord_name = "  @DoomSeemsDoomed!  <b>\n ".to_string();
-        s.roblox_name = " Doom Seems_Doomed! ".to_string();
-        s.roblox_display = "  Doom   <b>  X  ".to_string();
+        s.discord_name = "  @Username!  <b>\n ".to_string();
+        s.roblox_name = " User Name_1! ".to_string();
+        s.roblox_display = "  Display   <b>  X  ".to_string();
         s.discord_id = " 123 456-789 abc ".to_string();
         let clean = sanitize(s).unwrap();
-        assert_eq!(clean.discord_name, "DoomSeemsDoomedb");
-        assert_eq!(clean.roblox_name, "DoomSeems_Doomed");
-        assert_eq!(clean.roblox_display, "Doom b X");
+        assert_eq!(clean.discord_name, "Usernameb");
+        assert_eq!(clean.roblox_name, "UserName_1");
+        assert_eq!(clean.roblox_display, "Display b X");
         assert_eq!(clean.discord_id, "123456789");
         let d = Settings::default();
         assert!(d.discord_name.is_empty() && d.roblox_name.is_empty() && d.roblox_display.is_empty() && d.discord_id.is_empty());
@@ -595,9 +595,9 @@ mod tests {
 
     #[test]
     fn old_player_name_becomes_both_usernames() {
-        let s = from_ini("[alerts]\ndiscord_alerts=true\nplayer_name=DoomSeemsDoomed\n");
-        assert_eq!(s.discord_name, "DoomSeemsDoomed");
-        assert_eq!(s.roblox_name, "DoomSeemsDoomed");
+        let s = from_ini("[alerts]\ndiscord_alerts=true\nplayer_name=Username\n");
+        assert_eq!(s.discord_name, "Username");
+        assert_eq!(s.roblox_name, "Username");
         // New keys win over the old one.
         let s = from_ini("player_name=Old\nroblox_name=NewName\n");
         assert_eq!(s.discord_name, "Old");

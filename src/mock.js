@@ -358,7 +358,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.3";
+      return "0.5.4";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -366,14 +366,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.3",
-          latest: "0.5.4",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.4/EleonHunter-Setup-x64.exe",
+          current: "0.5.4",
+          latest: "0.5.5",
+          url: "https://example.com/releases/download/v0.5.5/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.3", latest: "0.5.3", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.4", latest: "0.5.4", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -529,13 +529,9 @@ export function createMock() {
         throw new Error("A Discord user ID is a number with 17 to 20 digits. In Discord: right-click your name, Copy User ID.");
       }
       // Preview: the desktop app asks the Roblox website for the display name.
-      let canon = r;
-      let display = "";
-      if (r.toLowerCase() === "doomseemsdoomed") {
-        // Roblox answers with the real spelling and display name for any letter case.
-        canon = "DoomSeemsDoomed";
-        display = "Doom";
-      }
+      // A browser tab cannot ask Roblox, so the name is shown as typed.
+      const canon = r;
+      const display = "";
       settings.discordName = d;
       settings.robloxName = canon;
       settings.robloxDisplay = display;

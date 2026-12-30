@@ -615,7 +615,7 @@ export function createSettingsPage({ container, onChange }) {
 
     const alerts = card(
       "Discord alerts",
-      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found (a card with the Eleon's sprite from the wiki and “found by” you), paused, or stopped, with the number of encounters and the hunt time. With your usernames set, the found card shows you as Display[Username] (for example Doom[DoomSeemsDoomed]) and pings your Discord user when the app can find it. Nothing is sent while the switch is off or no URL is saved."
+      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found (a card with the Eleon's sprite from the wiki and “found by” you), paused, or stopped, with the number of encounters and the hunt time. With your usernames set, the found card shows you as Display[Username] and pings your Discord user when the app can find it. Nothing is sent while the switch is off or no URL is saved."
     );
     alerts.append(
       toggleRow(
@@ -683,12 +683,12 @@ export function createSettingsPage({ container, onChange }) {
     hookRow.control.append(hookWrap);
     const discordRow = row(
       "Your Discord username (optional)",
-      "Used to ping you in the found and paused messages when you are in the server. Not case sensitive: DoomSeemsDoomed and doomseemsdoomed are the same."
+      "Used to ping you in the found and paused messages when you are in the server. Names are not case sensitive."
     );
     const discordWrap = el("div", "webhook-wrap");
     const discordInput = el("input", "url-input");
     discordInput.type = "text";
-    discordInput.placeholder = "DoomSeemsDoomed";
+    discordInput.placeholder = "";
     discordInput.maxLength = 32;
     discordInput.value = current.discordName || "";
     discordInput.spellcheck = false;
@@ -700,12 +700,12 @@ export function createSettingsPage({ container, onChange }) {
 
     const robloxRow = row(
       "Your Roblox username (optional)",
-      "The app looks up your display name on the Roblox website and shows you as Display[Username], for example Doom[DoomSeemsDoomed]. Not case sensitive: doomseemsdoomed works too."
+      "The app looks up your display name on the Roblox website and shows you as Display[Username]. Names are not case sensitive."
     );
     const robloxWrap = el("div", "webhook-wrap");
     const robloxInput = el("input", "url-input");
     robloxInput.type = "text";
-    robloxInput.placeholder = "DoomSeemsDoomed";
+    robloxInput.placeholder = "";
     robloxInput.maxLength = 20;
     robloxInput.value = current.robloxName || "";
     robloxInput.spellcheck = false;

@@ -86,9 +86,9 @@ pub fn valid_discord_id(id: &str) -> bool {
 /// The Roblox error when no user has the typed username.
 pub const NO_ROBLOX_USER: &str = "No Roblox user has that username. Check the name.";
 
-/// The name shown in Discord: `Display[Username]`, for example
-/// `Doom[DoomSeemsDoomed]`. When the display name is empty or the same as the
-/// username (any letter case), only the username is shown.
+/// The name shown in Discord: `Display[Username]`. When the display name is
+/// empty or the same as the username (any letter case), only the username is
+/// shown.
 pub fn user_label(display: &str, username: &str) -> String {
     let username = username.trim();
     let display = display.trim();
@@ -776,9 +776,9 @@ mod tests {
         let start = started_text(&targets, None, "");
         assert!(start.contains("Merringe, Puppetear") && start.contains("in the grass"));
         assert!(start.starts_with("**Eleon Hunter** started"));
-        let on_route = started_text(&targets, Some("Flower patch"), "Doom[DoomSeemsDoomed]");
+        let on_route = started_text(&targets, Some("Flower patch"), "Display[Username]");
         assert!(on_route.contains("saved route **Flower patch**"));
-        assert!(on_route.starts_with("**Doom[DoomSeemsDoomed]** started"));
+        assert!(on_route.starts_with("**Display[Username]** started"));
 
         let found = finished_text(true, false, "merringe", "", 23, 125);
         assert_eq!(found, "**Merringe** found! 23 encounters in 2m 05s.");
@@ -798,13 +798,13 @@ mod tests {
 
     #[test]
     fn user_label_is_display_bracket_username() {
-        // DoomSeemsDoomed on Roblox: display name Doom.
-        assert_eq!(user_label("Doom", "DoomSeemsDoomed"), "Doom[DoomSeemsDoomed]");
+        // Display name Display, username Username.
+        assert_eq!(user_label("Display", "Username"), "Display[Username]");
         // Any letter case counts as the same name: no double name.
-        assert_eq!(user_label("doomseemsdoomed", "DOOMSEEMSDOOMED"), "DOOMSEEMSDOOMED");
-        assert_eq!(user_label("", "DoomSeemsDoomed"), "DoomSeemsDoomed");
-        assert_eq!(user_label("Doom", ""), "Doom");
-        assert_eq!(user_label("  Doom ", " doomseemsdoomed "), "Doom[doomseemsdoomed]");
+        assert_eq!(user_label("username", "USERNAME"), "USERNAME");
+        assert_eq!(user_label("", "Username"), "Username");
+        assert_eq!(user_label("Display", ""), "Display");
+        assert_eq!(user_label("  Display ", " username "), "Display[username]");
     }
 
     #[test]
@@ -817,14 +817,14 @@ mod tests {
             location: "Whispering Woods".to_string(),
         };
         let who = Who {
-            label: "Doom[DoomSeemsDoomed]".to_string(),
+            label: "Display[Username]".to_string(),
             ping: String::new(),
         };
         let value: serde_json::Value =
             serde_json::from_str(&found_body(&card, &who, 12, 185)).unwrap();
         assert_eq!(
             value["content"],
-            "**Shiny Puppetear** found by **Doom[DoomSeemsDoomed]**! 12 encounters in 3m 05s."
+            "**Shiny Puppetear** found by **Display[Username]**! 12 encounters in 3m 05s."
         );
         assert!(value.get("allowed_mentions").is_none());
         let embed = &value["embeds"][0];
@@ -834,18 +834,18 @@ mod tests {
         assert_eq!(embed["fields"][0]["value"], "Mythical");
         assert_eq!(embed["fields"][1]["value"], "12");
         assert_eq!(embed["fields"][2]["value"], "3m 05s");
-        assert!(embed["footer"]["text"].as_str().unwrap().contains("found by Doom[DoomSeemsDoomed]"));
+        assert!(embed["footer"]["text"].as_str().unwrap().contains("found by Display[Username]"));
 
         // With a Discord user id the message pings that user and nobody else.
         let who = Who {
-            label: "Doom[DoomSeemsDoomed]".to_string(),
+            label: "Display[Username]".to_string(),
             ping: "123456789012345678".to_string(),
         };
         let value: serde_json::Value =
             serde_json::from_str(&found_body(&card, &who, 12, 185)).unwrap();
         assert_eq!(
             value["content"],
-            "<@123456789012345678> **Shiny Puppetear** found by **Doom[DoomSeemsDoomed]**! 12 encounters in 3m 05s."
+            "<@123456789012345678> **Shiny Puppetear** found by **Display[Username]**! 12 encounters in 3m 05s."
         );
         assert_eq!(value["allowed_mentions"]["parse"].as_array().unwrap().len(), 0);
         assert_eq!(value["allowed_mentions"]["users"][0], "123456789012345678");
@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn paused_message_pings_the_hunter() {
         let who = Who {
-            label: "Doom[DoomSeemsDoomed]".to_string(),
+            label: "Display[Username]".to_string(),
             ping: "123456789012345678".to_string(),
         };
         let value: serde_json::Value =
@@ -887,25 +887,25 @@ mod tests {
 
     #[test]
     fn reads_roblox_and_discord_answers() {
-        // The real answer from users.roblox.com for "doomseemsdoomed".
-        let roblox = r#"{"data":[{"requestedUsername":"doomseemsdoomed","hasVerifiedBadge":false,"id":918541727,"name":"DoomSeemsDoomed","displayName":"Doom"}]}"#;
+        // An answer shaped like the one from users.roblox.com.
+        let roblox = r#"{"data":[{"requestedUsername":"username","hasVerifiedBadge":false,"id":123456789,"name":"Username","displayName":"Display"}]}"#;
         assert_eq!(
-            parse_roblox_user(roblox, "doomseemsdoomed"),
-            Some(("DoomSeemsDoomed".to_string(), "Doom".to_string()))
+            parse_roblox_user(roblox, "username"),
+            Some(("Username".to_string(), "Display".to_string()))
         );
         assert_eq!(
-            parse_roblox_user(roblox, "DOOMSEEMSDOOMED"),
-            Some(("DoomSeemsDoomed".to_string(), "Doom".to_string()))
+            parse_roblox_user(roblox, "USERNAME"),
+            Some(("Username".to_string(), "Display".to_string()))
         );
         // No user, another user or junk is not accepted.
         assert_eq!(parse_roblox_user(r#"{"data":[]}"#, "nobody"), None);
         assert_eq!(parse_roblox_user(roblox, "someoneelse"), None);
-        assert_eq!(parse_roblox_user("<html>", "doomseemsdoomed"), None);
+        assert_eq!(parse_roblox_user("<html>", "username"), None);
         // A display name with no displayName field falls back to empty.
-        let bare = r#"{"data":[{"name":"DoomSeemsDoomed"}]}"#;
+        let bare = r#"{"data":[{"name":"Username"}]}"#;
         assert_eq!(
-            parse_roblox_user(bare, "DoomSeemsDoomed"),
-            Some(("DoomSeemsDoomed".to_string(), String::new()))
+            parse_roblox_user(bare, "Username"),
+            Some(("Username".to_string(), String::new()))
         );
 
         let hook = "https://discord.com/api/webhooks/42/abc_DEF-123";
@@ -919,29 +919,29 @@ mod tests {
         let info = r#"{"id":"42","type":1,"guild_id":"999888777","channel_id":"5","name":"Hunt"}"#;
         assert_eq!(webhook_guild_id(info), Some("999888777".to_string()));
         assert_eq!(webhook_guild_id(r#"{"channel_id":"5"}"#), None);
-        let widget = r#"{"id":"1","name":"Server","members":[{"id":"111","username":"Other","status":"online"},{"id":"123456789012345678","username":"DoomSeemsDoomed","status":"dnd"}]}"#;
+        let widget = r#"{"id":"1","name":"Server","members":[{"id":"111","username":"Other","status":"online"},{"id":"123456789012345678","username":"Username","status":"dnd"}]}"#;
         // Discord usernames are not case sensitive.
         assert_eq!(
-            widget_user_id(widget, "doomseemsdoomed"),
+            widget_user_id(widget, "username"),
             Some("123456789012345678".to_string())
         );
-        assert_eq!(widget_user_id(widget, "DOOMSEEMSDOOMED"), Some("123456789012345678".to_string()));
+        assert_eq!(widget_user_id(widget, "USERNAME"), Some("123456789012345678".to_string()));
         assert_eq!(widget_user_id(widget, "nothere"), None);
-        assert_eq!(widget_user_id("{\"members\":null}", "doomseemsdoomed"), None);
-        assert_eq!(widget_user_id("<html>", "doomseemsdoomed"), None);
+        assert_eq!(widget_user_id("{\"members\":null}", "username"), None);
+        assert_eq!(widget_user_id("<html>", "username"), None);
     }
 
     #[test]
     fn checks_usernames_and_ids() {
-        assert!(valid_discord_name("DoomSeemsDoomed"));
-        assert!(valid_discord_name("doom.seems_doomed"));
+        assert!(valid_discord_name("Username"));
+        assert!(valid_discord_name("user.name_1"));
         assert!(!valid_discord_name("d"));
-        assert!(!valid_discord_name("doom seems"));
+        assert!(!valid_discord_name("user name"));
         assert!(!valid_discord_name(&"a".repeat(33)));
-        assert!(valid_roblox_name("DoomSeemsDoomed"));
-        assert!(valid_roblox_name("doomseemsdoomed"));
+        assert!(valid_roblox_name("Username"));
+        assert!(valid_roblox_name("username"));
         assert!(!valid_roblox_name("ab"));
-        assert!(!valid_roblox_name("doom.seems"));
+        assert!(!valid_roblox_name("user.name"));
         assert!(!valid_roblox_name(&"a".repeat(21)));
         assert!(valid_discord_id("123456789012345678"));
         assert!(!valid_discord_id("12345"));
@@ -951,8 +951,8 @@ mod tests {
 
     #[test]
     fn roblox_lookup_body_lists_the_username() {
-        let value: serde_json::Value = serde_json::from_str(&roblox_lookup_body(" doomseemsdoomed ")).unwrap();
-        assert_eq!(value["usernames"][0], "doomseemsdoomed");
+        let value: serde_json::Value = serde_json::from_str(&roblox_lookup_body(" username ")).unwrap();
+        assert_eq!(value["usernames"][0], "username");
         assert_eq!(value["excludeBannedUsers"], false);
     }
 }
