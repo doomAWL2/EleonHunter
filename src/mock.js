@@ -214,7 +214,7 @@ export function createMock() {
       });
       emitState();
       if (routes.mode === "route" && routes.selected) {
-        log(`Hunting: ${list.join(", ")}. Walking the saved route "${routes.selected}" (preview).`);
+        log(`Hunting: ${list.join(", ")}. Repeating the saved route "${routes.selected}" in a loop (preview).`);
       } else {
         log(`Hunting: ${list.join(", ")}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
       }
@@ -358,7 +358,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.4";
+      return "0.5.5";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -366,14 +366,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.4",
-          latest: "0.5.5",
-          url: "https://example.com/releases/download/v0.5.5/EleonHunter-Setup-x64.exe",
+          current: "0.5.5",
+          latest: "0.5.6",
+          url: "https://example.com/releases/download/v0.5.6/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.4", latest: "0.5.4", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.5", latest: "0.5.5", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {

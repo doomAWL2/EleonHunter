@@ -67,6 +67,12 @@ impl Trail {
         self.mark = Some(now);
     }
 
+    /// Forget the open movement since the last key change, for example time
+    /// spent pushing against a wall, where the character did not move.
+    pub fn skip(&mut self, now: Instant) {
+        self.mark = Some(now);
+    }
+
     /// Steps to replay, newest first, with keys reversed and turns negated.
     pub fn undo_plan(&self) -> Vec<Step> {
         self.steps
@@ -144,6 +150,21 @@ mod tests {
         assert!((plan[0].seconds - 100.0).abs() < 0.01);
         let total: f32 = trail.steps_total();
         assert!(total <= MAX_UNDO_SECONDS + 0.01);
+    }
+
+    #[test]
+    fn skip_drops_blocked_time() {
+        let t0 = Instant::now();
+        let mut trail = Trail::new();
+        trail.record(t0, &[], 0); // stand still
+        trail.record(t0 + Duration::from_secs(1), &[], 0); // start holding W
+        // Blocked by a wall from 1 s to 3 s: that time is not movement.
+        trail.skip(t0 + Duration::from_secs(3));
+        trail.record(t0 + Duration::from_secs(4), &['w'], 0); // let go of W
+        let plan = trail.undo_plan();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].keys, vec!['s']);
+        assert!((plan[0].seconds - 1.0).abs() < 0.01);
     }
 
     #[test]

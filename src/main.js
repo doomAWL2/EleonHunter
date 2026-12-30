@@ -95,7 +95,7 @@ function applyKeybindLabels() {
   if (els.stopKbd) els.stopKbd.textContent = stop;
   if (els.hunterSub) {
     els.hunterSub.textContent = rec
-      ? `Pick up to ${MAX_TARGETS} Eleons, then press ${start} to record a route to your grass patch — or click Record.`
+      ? `Pick up to ${MAX_TARGETS} Eleons, then press ${start} to record a hunting loop — or click Record.`
       : `Pick up to ${MAX_TARGETS} Eleons, stand in a grass patch, then press ${start} — or click Play.`;
   }
   if (els.panelNote) {
@@ -678,7 +678,7 @@ function buildHunterView() {
         state.routeNoteBad = false;
         onRoutesChanged(view);
         applyKeybindLabels();
-        addLog(`Saved route “${state.routes.selected}”. Walking is set to Saved route: the hunter walks it to the end, then hunts in the grass there.`);
+        addLog(`Saved route “${state.routes.selected}”. Walking is set to Saved route: the hunter repeats it in a loop and walks back to it after ! markers.`);
       })
       .catch((err) => setRouteNote(errText(err), true));
   });
@@ -921,11 +921,11 @@ function renderRoute() {
   } else if (state.routeNote) {
     hint = state.routeNote;
   } else if (arming) {
-    hint = `New route: press ${start} (Record) in Roblox to start recording, walk from your start spot to the grass patch, then press ${stop} to stop and save it. Hold the right mouse button to turn the camera.`;
+    hint = `New route: press ${start} (Record) in Roblox to start recording, walk a loop around your hunting spot, then press ${stop} to stop and save it. Hold the right mouse button to turn the camera.`;
   } else if (!routes.length) {
-    hint = `No saved route yet: ${start} records a route and ${stop} stops it. Walk from your start spot to the grass patch in Roblox while recording, then save it. The hunter walks it once, then hunts in the grass there.`;
+    hint = `No saved route yet: ${start} records a route and ${stop} stops it. Walk a loop in Roblox while recording (a circle around your hunting spot), then save it. The hunter repeats the loop and walks to ! markers.`;
   } else if (mode === "route") {
-    hint = `The hunter walks “${r.selected}” to the end, then hunts in the grass there. On the way it walks to ! and clock markers, then repeats the same moves in reverse to get back on the route and carries on.`;
+    hint = `The hunter repeats “${r.selected}” in a loop. When it sees a ! or clock marker it walks to it, then walks the same way back to the route and continues the loop.`;
   } else {
     hint = "In the grass: short grass steps with a walk back to the spot every few seconds. Press New route to record walking to another spot.";
   }

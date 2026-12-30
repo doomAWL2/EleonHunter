@@ -649,14 +649,14 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "eleon-core"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "windows 0.61.3",
 ]
 
 [[package]]
 name = "eleon-hunter"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "base64 0.22.1",
  "eleon-core",

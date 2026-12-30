@@ -9,7 +9,7 @@ use crate::name;
 use crate::rng::Rng;
 use crate::route::RouteStep;
 use crate::sound;
-use crate::trail::{Step, Trail};
+use crate::trail::{opposite, Step, Trail};
 use crate::vision::{self, Frame};
 use crate::win::{audio, input, ocr, power, screen};
 
@@ -21,6 +21,16 @@ pub const GRASS_LEVEL: f32 = 0.3; // higher = fussier about what counts as grass
 pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
 /// Seconds of pacing before the hunter walks back to the spot it came from.
 pub const HOME_LEASH: f32 = 5.0;
+/// Seconds of held route keys with no change on screen before a wall counts
+/// as blocking the route.
+pub const ROUTE_STUCK_SECONDS: f32 = 2.0;
+/// Seconds to back off and to step sideways when a wall blocks the route.
+pub const UNSTUCK_BACK: f32 = 0.45;
+pub const UNSTUCK_SIDE: f32 = 0.45;
+/// Camera pixels of the sideways step around a wall.
+pub const UNSTUCK_TURN: i32 = 200;
+/// Seconds with no grass in view while pacing before stepping out of a corner.
+pub const GRASS_LOST_SECONDS: f32 = 2.5;
 /// Seconds to walk to and wait at a clock marker before looking elsewhere.
 pub const TIMER_WAIT: f32 = 8.0;
 /// Seconds to leave a clock marker alone after that wait ran out.
@@ -68,7 +78,7 @@ pub struct HuntOptions {
     pub anti_afk_seconds: f32,
     /// Stop and chime when a Shiny Eleon shows up, even if it is not a target.
     pub shiny_alert: bool,
-    /// Steps of a saved route to walk to the grass, once. Empty = pace in the grass.
+    /// Steps of a saved route to repeat in a loop. Empty = pace in the grass.
     pub route: Vec<RouteStep>,
     /// Names of all Eleons that can be caught in the wild. Used to tell an
     /// unclear read from a different Eleon that looks a bit like a target.
@@ -222,24 +232,32 @@ struct Hunt {
     /// Until when clock markers are left alone.
     timer_ignore_until: Instant,
     timer_logged: bool,
-    /// Saved route steps to walk to the grass, once (empty = pace in the grass).
+    /// Saved route steps to repeat in a loop (empty = pace in the grass).
     route: Vec<RouteStep>,
-    /// Next route step to start. At `route.len()` the route is done.
+    /// Next route step to start. Wraps back to 0 after the last step.
     route_at: usize,
     /// When the current route step started (None = between steps).
     route_started: Option<Instant>,
     /// How long the current route step lasts.
     route_len: Duration,
     route_announced: bool,
-    /// True after the last route step: grass pacing takes over at that spot.
-    route_finished: bool,
     /// Moves to replay (opposite keys, opposite turns) to walk back to the
     /// saved route after a marker or clock took the hunter off it.
     route_detour: Vec<Step>,
-    /// Time left of the route step that was cut short by leaving the route.
+    /// Time left of the route step that was cut short by a battle, a marker
+    /// or a wall on the route.
     route_resume: Option<Duration>,
     /// True while the hunter is off the saved route and still has to walk back.
     route_off: bool,
+    /// Screen check for a wall while a route step holds keys: the start of
+    /// the window, the screenshot then, and if keys were held in the window.
+    route_watch: Option<(Instant, Vec<i32>, bool)>,
+    /// Seconds of held route keys with no change on screen.
+    route_still: f32,
+    /// Side of the next sideways step around a wall (true = right).
+    route_side: bool,
+    /// First moment no grass was in view while pacing (None = grass in view).
+    grass_lost: Option<Instant>,
     /// Last time the user touched the keyboard or mouse.
     last_user: Instant,
     /// Last time the anti-AFK Jump was pressed.
@@ -276,10 +294,13 @@ impl Hunt {
             route_started: None,
             route_len: Duration::ZERO,
             route_announced: false,
-            route_finished: false,
             route_detour: Vec::new(),
             route_resume: None,
             route_off: false,
+            route_watch: None,
+            route_still: 0.0,
+            route_side: true,
+            grass_lost: None,
             last_user: now,
             last_afk: now,
             seen_input: input::last_input_tick(),
@@ -420,56 +441,153 @@ impl Hunt {
     fn stop_moving(&mut self) {
         self.pace_stop = None;
         self.route_started = None;
+        self.route_watch = None;
+        self.route_still = 0.0;
         self.hold(&[]);
         self.turn_camera(false, 0.0);
     }
 
-    /// True while the saved route still has steps left to walk.
-    fn route_pending(&self) -> bool {
-        self.route_at < self.route.len()
+    /// True when the hunter walks a saved route (it repeats in a loop).
+    fn on_route(&self) -> bool {
+        !self.route.is_empty()
+    }
+
+    /// Sleep for a short time while still listening for the Stop key.
+    fn wait(&self, seconds: f32) -> Result<(), Halt> {
+        let end = Instant::now() + Duration::from_secs_f32(seconds.max(0.0));
+        while Instant::now() < end {
+            self.check()?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+
+    /// Back away from a wall that blocks `keys`, take one step to the side
+    /// (turn the camera, walk forward, turn back, so the heading stays the
+    /// same) and stand still again.
+    fn sidestep_around(&mut self, keys: &[char]) -> Result<(), Halt> {
+        let back: Vec<char> = keys.iter().map(|k| opposite(*k)).collect();
+        self.hold(&[]);
+        self.turn_camera(false, 0.0);
+        if !back.is_empty() {
+            self.hold(&back);
+            self.wait(UNSTUCK_BACK)?;
+            self.hold(&[]);
+        }
+        let side = if self.route_side { 1 } else { -1 };
+        self.route_side = !self.route_side;
+        self.turn_by(side * UNSTUCK_TURN);
+        self.hold(&['w']);
+        self.wait(UNSTUCK_SIDE)?;
+        self.hold(&[]);
+        self.turn_by(-side * UNSTUCK_TURN);
+        self.turn_camera(false, 0.0);
+        Ok(())
+    }
+
+    /// A wall blocks the current route step: let go of the step keys, back
+    /// off a little, step to the side and pick the step up again for the
+    /// time it had left.
+    fn step_around_wall(&mut self) -> Result<(), Halt> {
+        self.log("Blocked by a wall on the saved route. Stepping around it.");
+        let now = Instant::now();
+        let left = self
+            .route_started
+            .map(|started| self.route_len.saturating_sub(now.duration_since(started)))
+            .unwrap_or(Duration::ZERO);
+        let keys = self.held.clone();
+        self.stop_moving();
+        self.sidestep_around(&keys)?;
+        self.route_resume = Some(left.max(Duration::from_millis(1)));
+        self.route_started = None;
+        self.route_watch = None;
+        self.route_still = 0.0;
+        Ok(())
+    }
+
+    /// Watch a held route step for a wall: compare small screenshots once a
+    /// second. Two seconds of held keys with no change on screen mean a wall
+    /// is blocking the route; step around it and carry on with the step.
+    fn check_route_stuck(&mut self, now: Instant, image: &Frame) -> Result<(), Halt> {
+        let held = !self.held.is_empty();
+        let Some((since, before, had_keys)) = self.route_watch.take() else {
+            self.route_watch = Some((now, vision::thumbnail(image), held));
+            return Ok(());
+        };
+        let had_keys = had_keys || held;
+        let elapsed = now.duration_since(since).as_secs_f32();
+        if elapsed < 1.0 {
+            self.route_watch = Some((since, before, had_keys));
+            return Ok(());
+        }
+        let after = vision::thumbnail(image);
+        let still = vision::mean_abs_diff(&before, &after) < STUCK_LEVEL;
+        self.route_watch = Some((now, after, held));
+        if !had_keys {
+            return Ok(());
+        }
+        if still {
+            self.route_still += elapsed;
+        } else {
+            self.route_still = 0.0;
+        }
+        if self.route_still < ROUTE_STUCK_SECONDS {
+            return Ok(());
+        }
+        self.step_around_wall()
     }
 
     /// One look at the saved route while looking for markers: start the next
     /// step (keys held and camera turn) and end it when its time is over.
-    /// Steps run in order, once. After the last step the hunter hunts in the
-    /// grass where the route ends, the same as In the grass mode. After a
-    /// battle or a marker chase the current step starts again.
-    fn follow_route(&mut self, now: Instant) {
-        if !self.route_pending() {
-            return;
+    /// Steps run in order and the route repeats in a loop. After a battle, a
+    /// marker chase or a wall the current step carries on for the time it had
+    /// left. A step that pushes against a wall is stepped around.
+    fn follow_route(&mut self, now: Instant, image: &Frame) -> Result<(), Halt> {
+        if self.route.is_empty() {
+            return Ok(());
+        }
+        if !self.route_announced {
+            self.route_announced = true;
+            self.log("On the saved route: repeating the recorded steps in a loop. Keep the game in front.");
         }
         if let Some(started) = self.route_started {
             if now.duration_since(started) >= self.route_len {
                 self.hold(&[]);
                 self.turn_camera(false, 0.0);
                 self.route_started = None;
-                self.route_at += 1;
-                if !self.route_pending() && !self.route_finished {
-                    self.route_finished = true;
-                    self.log("Reached the end of the saved route. Hunting in the grass here.");
-                    // Grass pacing starts at this spot: the route's own moves
-                    // are not a trail to walk back along.
-                    self.trail.clear(now);
-                    self.home_at = now;
-                }
+                self.route_at = (self.route_at + 1) % self.route.len();
             }
-            return;
         }
-        if !self.route_announced {
-            self.route_announced = true;
-            self.log("On the saved route. Walking it to the end, then hunting in the grass there.");
+        if self.route_started.is_none() {
+            if let Some(left) = self.route_resume.take() {
+                // Carry on with the part of a step that a battle, a marker or
+                // a wall cut short. Its camera turn was made when the step
+                // first started, so only its keys are held again.
+                let step = self.route[self.route_at].clone();
+                self.hold(&step.keys);
+                self.route_len = left.max(Duration::from_millis(1));
+                self.route_started = Some(now);
+                return Ok(());
+            }
+            let step = self.route[self.route_at].clone();
+            let turned = step.turn != 0;
+            if turned {
+                self.turn_by(step.turn);
+            }
+            self.hold(&step.keys);
+            self.route_len = Duration::from_secs_f32(step.seconds.max(0.0));
+            if self.route_len.is_zero() {
+                // A step with no time ends on the next look.
+                self.route_len = Duration::from_millis(1);
+            }
+            self.route_started = Some(now);
+            if turned {
+                // The turn itself changed the screen: compare later.
+                self.route_watch = None;
+            }
+            return Ok(());
         }
-        let step = self.route[self.route_at].clone();
-        if step.turn != 0 {
-            self.turn_by(step.turn);
-        }
-        self.hold(&step.keys);
-        self.route_len = Duration::from_secs_f32(step.seconds.max(0.0));
-        self.route_started = Some(now);
-        // A step with no time ends on the next look.
-        if self.route_len.is_zero() {
-            self.route_len = Duration::from_millis(1);
-        }
+        self.check_route_stuck(now, image)
     }
 
     /// Walk back to the saved route after a marker or clock took the hunter
@@ -477,7 +595,8 @@ impl Hunt {
     /// first with the keys swapped (W↔S, A↔D) and the camera turns reversed.
     /// Then the route step that was cut short carries on for the time it had
     /// left. Returns a Run button when a battle starts on the way back; the
-    /// rest of the way back is kept for after that battle.
+    /// rest of the way back is kept for after that battle. A wall on the way
+    /// back is stepped around.
     fn return_to_route(&mut self) -> Result<Option<ocr::Word>, Halt> {
         self.stop_moving();
         if self.route_detour.is_empty() {
@@ -487,6 +606,8 @@ impl Hunt {
             self.trail.clear(Instant::now());
         }
         let mut checked = Instant::now() - Duration::from_secs(1);
+        let mut watch: Option<(Instant, Vec<i32>)> = None;
+        let mut still_secs = 0.0f32;
         while !self.route_detour.is_empty() {
             self.check()?;
             let step = self.route_detour[0].clone();
@@ -496,20 +617,64 @@ impl Hunt {
                 input::move_rel(step.turn, 0);
                 // The turn is made once; do not make it again after a battle.
                 self.route_detour[0].turn = 0;
+                // The turn changed the screen: compare later.
+                watch = None;
             }
             self.hold(&step.keys);
-            let until = Instant::now() + Duration::from_secs_f32(step.seconds.max(0.0));
-            while Instant::now() < until {
+            let mut until = Instant::now() + Duration::from_secs_f32(step.seconds.max(0.0));
+            loop {
+                let now = Instant::now();
                 self.check()?;
+                if now >= until {
+                    break;
+                }
                 if checked.elapsed().as_secs_f32() > 0.4 {
-                    checked = Instant::now();
+                    checked = now;
                     if let Some(run) = self.find_run() {
                         // Battle on the way back: keep the time left of this
                         // move for later.
-                        let left = until.saturating_duration_since(Instant::now()).as_secs_f32();
+                        let left = until.saturating_duration_since(now).as_secs_f32();
                         self.route_detour[0].seconds = left;
                         self.stop_moving();
                         return Ok(Some(run));
+                    }
+                }
+                if !step.keys.is_empty() {
+                    if watch.is_none() {
+                        watch = screen::full_screen()
+                            .ok()
+                            .map(|frame| (Instant::now(), vision::thumbnail(&frame)));
+                    }
+                    if let Some((since, before)) = watch.as_ref() {
+                        if now.duration_since(*since).as_secs_f32() >= 1.0 {
+                            match screen::full_screen() {
+                                Ok(frame) => {
+                                    let after = vision::thumbnail(&frame);
+                                    let still = vision::mean_abs_diff(before, &after) < STUCK_LEVEL;
+                                    watch = Some((now, after));
+                                    if still {
+                                        still_secs += 1.0;
+                                    } else {
+                                        still_secs = 0.0;
+                                    }
+                                }
+                                Err(_) => watch = None,
+                            }
+                        }
+                    }
+                    if still_secs >= ROUTE_STUCK_SECONDS {
+                        // A wall is in the way: step back and sideways, then
+                        // keep walking back for the time that was left.
+                        self.log("Blocked by a wall on the way back to the route. Stepping around it.");
+                        let left = until.saturating_duration_since(Instant::now());
+                        let keys = self.held.clone();
+                        self.hold(&[]);
+                        self.turn_camera(false, 0.0);
+                        self.sidestep_around(&keys)?;
+                        self.hold(&step.keys);
+                        until = Instant::now() + left;
+                        still_secs = 0.0;
+                        watch = None;
                     }
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -520,27 +685,7 @@ impl Hunt {
         self.route_off = false;
         self.trail.clear(Instant::now());
         self.log("Back on the saved route.");
-        self.resume_route_step(Instant::now());
         Ok(None)
-    }
-
-    /// Carry on with the route step that was cut short when a marker or
-    /// clock took the hunter off the route. Its camera turn was made when the
-    /// step started, so only its keys are held again, for the time left.
-    fn resume_route_step(&mut self, now: Instant) {
-        let Some(left) = self.route_resume.take() else {
-            return;
-        };
-        if !self.route_pending() {
-            return;
-        }
-        let step = self.route[self.route_at].clone();
-        self.hold(&step.keys);
-        self.route_len = left;
-        self.route_started = Some(now);
-        if self.route_len.is_zero() {
-            self.route_len = Duration::from_millis(1);
-        }
     }
 
     /// Let go of the keys of a pacing step when its short time is over.
@@ -561,24 +706,40 @@ impl Hunt {
     }
 
     /// Pacing on the spot: short grass-gated steps with pauses between, so
-    /// the hunter stays in the same patch instead of walking off.
-    fn wander(&mut self, image: Option<&Frame>) {
+    /// the hunter stays in the same patch instead of walking off. When no
+    /// grass is in view for a while (a wall or a corner fills the screen), it
+    /// takes a short step forward to get out of the corner.
+    fn wander(&mut self, image: Option<&Frame>) -> Result<(), Halt> {
         let now = Instant::now();
         let keys = match image {
             Some(frame) => vision::wander_keys(&vision::grass_scores(frame), GRASS_LEVEL, &mut self.rng),
             None => Vec::new(),
         };
         if keys.is_empty() {
-            // No grass to step on: stand still and look around.
+            // No grass to step on: stand still and look around. If it stays
+            // that way, step forward to get the camera out of a wall.
             self.hold(&[]);
             self.pace_stop = None;
-            self.next_wander = now + Duration::from_secs_f32(self.rng.between(0.5, 1.0));
-            return;
+            let lost = *self.grass_lost.get_or_insert(now);
+            if now.duration_since(lost).as_secs_f32() >= GRASS_LOST_SECONDS {
+                self.log("No grass in view. Taking a short step out of the corner.");
+                self.grass_lost = None;
+                self.clear_home();
+                self.hold(&['w']);
+                self.wait(0.55)?;
+                self.hold(&[]);
+                self.next_wander = Instant::now() + Duration::from_secs_f32(0.5);
+                return Ok(());
+            }
+            self.next_wander = now + Duration::from_secs_f32(self.rng.between(0.3, 0.6));
+            return Ok(());
         }
+        self.grass_lost = None;
         self.hold(&keys);
         let tap = self.rng.between(0.10, 0.22);
         self.pace_stop = Some(now + Duration::from_secs_f32(tap));
         self.next_wander = now + Duration::from_secs_f32(tap + self.rng.between(0.35, 0.85));
+        Ok(())
     }
 
     /// Walk somewhere else for a moment when the hunter keeps hitting the
@@ -837,11 +998,19 @@ impl Hunt {
             if now.duration_since(checked).as_secs_f32() > 0.4 {
                 checked = now;
                 if let Some(run) = self.find_run() {
+                    if self.on_route() && !self.route_off {
+                        // A battle cut the route step short: carry on with the
+                        // rest of it after the battle, with the same heading.
+                        if let Some(started) = self.route_started {
+                            self.route_resume = Some(self.route_len.saturating_sub(now.duration_since(started)));
+                        }
+                    }
                     self.stop_moving();
                     return Ok(run);
                 }
             }
             if self.options.walk_back
+                && self.route.is_empty()
                 && !self.route_off
                 && now.duration_since(self.last_normal).as_secs_f32() > self.options.walk_back_seconds
             {
@@ -911,18 +1080,20 @@ impl Hunt {
                     if !is_timer {
                         self.timer_until = None;
                     }
-                    if self.route_pending() && !self.route_finished && !self.route_off {
+                    if self.on_route() && !self.route_off {
                         // Leave the saved route to walk to the marker. The
                         // moves walked from here on are recorded and replayed
                         // in reverse afterwards, so the hunter stands on the
                         // route spot again before it carries on.
-                        self.route_resume = self
-                            .route_started
-                            .map(|started| self.route_len.saturating_sub(now.duration_since(started)));
+                        if let Some(started) = self.route_started {
+                            self.route_resume = Some(self.route_len.saturating_sub(now.duration_since(started)));
+                        }
                         self.route_off = true;
                         self.hold(&[]);
                         self.turn_camera(false, 0.0);
                         self.trail.clear(now);
+                        self.route_watch = None;
+                        self.route_still = 0.0;
                     }
                     self.turn_camera(false, 0.0);
                     self.pace_stop = None;
@@ -943,6 +1114,9 @@ impl Hunt {
                             .map(|b| vision::mean_abs_diff(b, &after) < STUCK_LEVEL)
                             .unwrap_or(false);
                         if still {
+                            // Pushing against a wall is not movement: keep it
+                            // out of the walk back.
+                            self.trail.skip(now);
                             stuck_runs += 1;
                             if stuck_runs >= 4 {
                                 // The same wall again and again: go another way
@@ -983,14 +1157,14 @@ impl Hunt {
                             last = Instant::now();
                             continue;
                         }
-                        if self.pace_stop.is_none() && !self.route_pending() {
+                        if self.pace_stop.is_none() && !self.on_route() {
                             // Let go of the keys used to walk toward a lost marker.
                             self.hold(&[]);
                         }
                         self.end_pace(now);
-                        if self.pace_stop.is_none() && self.route_pending() {
-                            // Saved route mode: walk the recorded steps to the grass.
-                            self.follow_route(now);
+                        if self.pace_stop.is_none() && self.on_route() {
+                            // Saved route mode: repeat the recorded steps in a loop.
+                            self.follow_route(now, &image)?;
                         } else if self.pace_stop.is_none() {
                             // Stay in the area: after a few seconds of pacing
                             // walk the trail back to the spot we came from.
@@ -1004,7 +1178,7 @@ impl Hunt {
                                 continue;
                             }
                             if now >= self.next_wander {
-                                self.wander(Some(&image));
+                                self.wander(Some(&image))?;
                             }
                             if self.pace_stop.is_none() {
                                 // Turn the camera only while standing still, so a
@@ -1053,6 +1227,19 @@ impl Hunt {
 
     /// Short WASD pacing with rests for the encounter cooldown.
     fn cooldown(&mut self) -> Result<(), Halt> {
+        if self.on_route() {
+            // On a saved route: stand still and wait out the cooldown. Any
+            // move here would shift the walk back to the route and make the
+            // hunter drift off the route loop.
+            let end = Instant::now() + Duration::from_secs_f32(COOLDOWN);
+            while Instant::now() < end {
+                self.check()?;
+                self.anti_afk(Instant::now());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            self.stop_moving();
+            return Ok(());
+        }
         let end = Instant::now() + Duration::from_secs_f32(COOLDOWN);
         while Instant::now() < end {
             self.check()?;
@@ -1061,7 +1248,7 @@ impl Hunt {
             self.end_pace(now);
             if self.pace_stop.is_none() && now >= self.next_wander {
                 let frame = screen::full_screen().ok();
-                self.wander(frame.as_ref());
+                self.wander(frame.as_ref())?;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1344,7 +1531,7 @@ impl Hunt {
             )
         } else {
             format!(
-                "Hunting {}. On the saved route: walking it to the grass, then hunting there. Keep the game in front.",
+                "Hunting {}. On the saved route: repeating it in a loop. Keep the game in front.",
                 self.targets.join(", ")
             )
         };

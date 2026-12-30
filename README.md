@@ -32,16 +32,17 @@ catch macro in one window.
   and **Stop recording**: with **no saved route selected** (for example on a
   fresh install) the big buttons are **Record** and **Stop recording**, and
   pressing **New route** makes them do that even when a saved route is picked.
-  Walk the path yourself in Roblox (WASD and the mouse; hold the right mouse
-  button to turn the camera) from your start spot to the grass patch, press
-  the Stop key, give the route a name and press **Save route**. With **Saved
-  route** on, the hunter walks that route once and then hunts in the grass
-  where it ends, like **In the grass** mode. If it sees a **!** or clock
-  marker on the way, it walks to it, and afterwards repeats the moves it made
-  off the route in reverse (opposite keys, opposite camera turns) to stand on
-  the route spot again, then carries on with the route step it was in. Routes
-  are saved in `routes.json` (up to 30); pick one in the list, or press
-  **Delete** to remove it.
+  Walk a loop yourself in Roblox (for example a circle around your hunting
+  spot; WASD and the mouse, hold the right mouse button to turn the camera),
+  press the Stop key, give the route a name and press **Save route**. With
+  **Saved route** on, the hunter **repeats that route in a loop** and starts
+  again from the first step after the last step. If it sees a **!** or clock
+  marker on the way, it leaves the loop and walks to it, and afterwards
+  repeats the moves it made off the route in reverse (opposite keys, opposite
+  camera turns) to stand on the route spot again, then carries on with the
+  route step it was in and the loop continues. A wall that blocks a route step
+  is stepped around. Routes are saved in `routes.json` (up to 30); pick one in
+  the list, or press **Delete** to remove it.
 - **Shiny protection** — when the wild Eleon's name text says **Shiny**
   (also *Shiny Enraged* or *Enraged Shiny*), the hunt stops with the chime and
   keeps the battle box open for you, even if the Eleon is not one of your
@@ -134,17 +135,23 @@ sprites from eleonadventure.com.
      back along its own steps to the spot it came from. So it does not wander
      out of the patch or into a portal.
    - **Saved route instead:** with **Walking** set to **Saved route**, the
-     hunter walks the saved steps in order from the start spot to the grass
-     patch, once. After the last step it hunts in the grass there, the same as
-     **In the grass** mode. If it sees a **!** or clock marker on the way, it
-     leaves the route and walks to it. Everything it walks from that moment on
-     (to the marker, through the battle and the cooldown) is remembered, and
-     when the marker is done it replays those moves newest first with the keys
-     swapped (W↔S, A↔D) and the camera turns reversed. That puts it back on
-     the route spot it left, then it finishes the part of the route step it
-     was in and carries on. A battle that starts on the way back pauses the
-     walk back; the rest is walked after that battle. Start the hunt where you
-     started the recording, facing the same way.
+     hunter walks the saved steps in order and **repeats them in a loop**: after
+     the last step it starts again from the first step. Record a closed loop
+     (for example a circle around your hunting spot). If it sees a **!** or
+     clock marker on the way, it leaves the route and walks to it. Everything
+     it walks from that moment on (to the marker, through the battle and the
+     cooldown) is remembered, and when the marker is done it replays those
+     moves newest first with the keys swapped (W↔S, A↔D) and the camera turns
+     reversed (for example 2 s of W forward, then 2 s of S back). That puts it
+     back on the route spot it left, then it finishes the part of the route
+     step it was in and keeps looping. A battle that starts on the route or on
+     the way back pauses the step; the rest of the step is walked after that
+     battle with the same camera heading, and the loop continues. In Saved
+     route mode the hunter stands still during the short cooldown after a
+     battle and does not use the 5-minute walk-back, so it stays on the loop.
+     When held keys do not change the screen for 2 s, a wall is in the way: the
+     hunter backs off, steps sideways around it and carries on with the step.
+     Start the hunt where you started the recording, facing the same way.
 3. When a battle starts it clicks **Run**, then **Yes**. It clicks the middle
    of each button (the centre of the button text found by OCR), not its side:
    the mouse moves there, waits a little longer, moves a few pixels and back,
@@ -184,10 +191,12 @@ sprites from eleonadventure.com.
 5. **Anti-AFK:** when you give no keyboard or mouse input for a while (5
    minutes by default), it taps Space (Jump) once so Roblox does not kick you
    from the server. Any input from you resets the wait; it can be turned off.
-6. If there was no normal (non-enraged) battle for the time set in Settings
-   (5 minutes by default), it walks back along the path it came from to the
-   place of the last real encounter and tries again. This can be turned off.
-   The walk back replays at most the newest 2 minutes of moves.
+6. In **In the grass** mode: if there was no normal (non-enraged) battle for
+   the time set in Settings (5 minutes by default), it walks back along the
+   path it came from to the place of the last real encounter and tries again.
+   This can be turned off. The walk back replays at most the newest 2 minutes
+   of moves. In **Saved route** mode the route loop itself is the walk, so
+   this walk-back does not run.
 
 The first battle is ignored for the walk-back timer only when it is a normal
 encounter; enraged encounters do not reset it. The Stop key or **Stop** stops at any
@@ -452,8 +461,8 @@ recorder, WinHTTP webhook POST/GET) are type-checked with
 | Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |
 | Shiny | The word *Shiny* before the name (in the run-away box or the top-right battle panel, in any order with *Enraged*); the target match uses the name without *Shiny* and *Enraged*. Eleon Hunter cannot read the game model's skin (that needs game memory), so it cannot spot a shiny that has no *Shiny* text on screen. |
-| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The Start and Stop keys from Settings are never written into a route. The hunter replays the steps once with the same key and mouse input it uses for walking, then hunts in the grass at the end. If a **!** or clock marker takes it off the route, it records the moves it makes and replays them in reverse (opposite keys, opposite camera turns) to return to the route spot, then carries on with the step it was in. A battle that starts while it simply walks the route starts the current route step again after the battle. |
-| Stuck | Small screenshots are compared once per second; no change means it backs off. If it keeps hitting the same wall, it turns the camera and walks another way for a moment. |
+| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The Start and Stop keys from Settings are never written into a route. The hunter replays the steps in order with the same key and mouse input it uses for walking and repeats them in a loop. If a **!** or clock marker takes it off the route, it records the moves it makes (the cooldown after a battle is spent standing still) and replays them in reverse (opposite keys, opposite camera turns) to return to the route spot, then carries on with the time that was left of the step it was in. A battle that starts while it walks the route or walks back pauses the step and the rest is walked after the battle, with the same camera heading. A route step blocked by a wall is stepped around. |
+| Stuck | Small screenshots are compared once per second while keys are held. On the saved route (and on the way back to it), 2 s with no change on screen means a wall: the hunter backs off, turns the camera, walks a short step sideways, turns the camera back and carries on with the rest of the step. While walking to a marker in the grass, no change means it backs off and, if it keeps hitting the same wall, turns the camera and walks another way. When no grass is in view for a few seconds while pacing, it takes a short step forward to get out of a corner or a wall. |
 
 The auto-walk never claims to be perfect: the route walk back puts the hunter
 back on the recorded spot only as long as the game moves the same way it did
