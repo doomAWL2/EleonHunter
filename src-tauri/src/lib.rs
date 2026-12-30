@@ -704,6 +704,8 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     // the names the hunter watches for.
     let mut combined = picked.clone();
     let mut known: Vec<String> = Vec::new();
+    // (lowercase name, sprite, rarity, location) for the Discord found card.
+    let mut cards: Vec<(String, String, String, String)> = Vec::new();
     if let Ok(file) = ensure_data_file(app) {
         if let Ok(text) = std::fs::read_to_string(&file) {
             if let Ok(raw) = serde_json::from_str::<RawCatalog>(&text) {
@@ -717,6 +719,12 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
                     }
                     if !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
                         known.push(name.clone());
+                        cards.push((
+                            name.to_ascii_lowercase(),
+                            e.sprite.clone().unwrap_or_default(),
+                            e.rarity.clone().unwrap_or_default(),
+                            e.location.clone().unwrap_or_default(),
+                        ));
                     }
                     let rarity = e.rarity.as_deref().unwrap_or("").trim().to_ascii_lowercase();
                     if settings.rarity_targets.contains(&rarity)
@@ -749,6 +757,8 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     let alert_url = webhook_target(&settings);
     let alert_sink = alert_url.clone();
     let alert_targets = picked.clone();
+    let alert_hunter = settings.player_name.clone();
+    let alert_cards = cards.clone();
     let alert_route = route_pick.as_ref().map(|(name, _)| name.clone());
     let sink = move |event: eleon_core::HuntEvent| match event {
         eleon_core::HuntEvent::Log(line) => emit_log(&sink_app, line),
@@ -787,9 +797,38 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
             // Discord report for the end of the hunt (found, shiny, paused or stopped).
             let seconds = now_ms().saturating_sub(started_at) / 1000;
             if let Some(url) = alert_sink.clone() {
-                let text = webhook::finished_text(found, paused, &target, &reason, encounters, seconds);
+                // Found: a card with the Eleon's sprite from the wiki, rarity,
+                // place, encounters, time and (when set) the hunter's name.
+                let body = if found {
+                    let raw = target.trim();
+                    let (shiny, base) = match raw.strip_prefix("shiny ") {
+                        Some(rest) => (true, rest.trim()),
+                        None => (false, raw),
+                    };
+                    let name = title_case(base);
+                    if name.is_empty() {
+                        webhook::body(&webhook::finished_text(true, false, &target, &reason, encounters, seconds))
+                    } else {
+                        let key = base.to_ascii_lowercase();
+                        let hit = alert_cards.iter().find(|(n, _, _, _)| *n == key);
+                        let mut sprite = hit.map(|(_, s, _, _)| sprite_link(s)).unwrap_or_default();
+                        if sprite.is_empty() {
+                            sprite = wiki_sprite(&name);
+                        }
+                        let card = webhook::FoundCard {
+                            title: if shiny { format!("Shiny {name}") } else { name },
+                            shiny,
+                            sprite,
+                            rarity: hit.map(|(_, _, r, _)| r.clone()).unwrap_or_default(),
+                            location: hit.map(|(_, _, _, l)| l.clone()).unwrap_or_default(),
+                        };
+                        webhook::found_body(&card, &alert_hunter, encounters, seconds)
+                    }
+                } else {
+                    webhook::body(&webhook::finished_text(found, paused, &target, &reason, encounters, seconds))
+                };
                 std::thread::spawn(move || {
-                    let _ = webhook::send(&url, &text);
+                    let _ = webhook::send_body(&url, &body);
                 });
             }
 
@@ -1133,6 +1172,31 @@ fn request_hunt(app: AppHandle, state: State<AppState>, payload: WikiHunt) -> Re
     let _ = app.emit_to(APP_WEBVIEW, "hunt-request", entry);
     emit_state(&app);
     Ok(())
+}
+
+/// Only the wiki's own image links go into Discord messages.
+fn sprite_link(raw: &str) -> String {
+    let link = raw.trim();
+    if link.starts_with("https://eleonadventure.com/images/") && !link.chars().any(char::is_whitespace) {
+        link.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// The wiki's sprite link for an Eleon name, for Eleons that are not in the
+/// local data file (for example one picked on the live wiki page).
+fn wiki_sprite(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if slug.is_empty() || slug.len() > 32 {
+        String::new()
+    } else {
+        format!("https://eleonadventure.com/images/eleons/{slug}.webp")
+    }
 }
 
 /// The webhook to send hunt reports to, when Discord alerts are on and the

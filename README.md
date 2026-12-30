@@ -20,19 +20,28 @@ catch macro in one window.
 - **Saved routes and route recorder** — on the Hunter page, **Walking** can be
   **In the grass** (the normal pacing) or **Saved route**. Press **Record
   route**, walk the path yourself in Roblox (WASD and the mouse; hold the
-  right mouse button to turn the camera), then press **Stop recording**, give
-  the route a name and press **Save route**. The hunter then walks that route
-  in a loop and still stops for **!** and clock markers. Routes are saved in
-  `routes.json` (up to 30); pick one in the list, or press **Delete** to remove
-  it.
-- **Shiny protection** — when the wild Eleon's name says **Shiny**, the hunt
-  stops with the chime and keeps the battle box open for you, even if the
-  Eleon is not one of your targets. This can be turned off in Settings.
-- **Discord alerts** — in Settings you can paste a Discord webhook URL and
-  turn on **Send hunt reports to Discord**. Then a short message goes to that
-  channel when a hunt starts and when it ends (found, shiny, paused or
-  stopped), with the targets, encounter count and hunt time. **Test webhook**
-  sends one message right away.
+  right mouse button to turn the camera) from your start spot to the grass
+  patch, then press **Stop recording**, give the route a name and press
+  **Save route**. With **Saved route** on, the hunter walks that route once
+  and then hunts in the grass where it ends, like **In the grass** mode. It
+  still stops for **!** and clock markers on the way; after a battle or a
+  marker it starts the current route step again. Routes are saved in
+  `routes.json` (up to 30); pick one in the list, or press **Delete** to
+  remove it.
+- **Shiny protection** — when the wild Eleon's name text says **Shiny**
+  (also *Shiny Enraged* or *Enraged Shiny*), the hunt stops with the chime and
+  keeps the battle box open for you, even if the Eleon is not one of your
+  targets. Eleon Hunter reads the screen only (pixels and Windows OCR); it
+  does not read game memory or the game model, so a shiny is only spotted
+  when the game's own text says Shiny. This can be turned off in Settings.
+- **Discord alerts** — in Settings you can paste a Discord webhook URL, type
+  your Roblox name (optional) and turn on **Send hunt reports to Discord**.
+  A short message goes to that channel when a hunt starts and when it ends
+  (found, shiny, paused or stopped), with the targets, encounter count and
+  hunt time. When an Eleon is found, the message is a card with the Eleon's
+  sprite (the same wiki link the Hunter list uses), rarity, place, encounters,
+  time and “found by” your name. **Test webhook** sends one message right
+  away.
 - **Save log** — the **Save log** button above the Activity log writes the log
   to `eleon-hunter-log-*.txt` in the app data folder and shows the full path.
 - **Hunt stats and past hunts** — a small always-on-top bar over the game
@@ -102,11 +111,11 @@ sprites from eleonadventure.com.
      back along its own steps to the spot it came from. So it does not wander
      out of the patch or into a portal.
    - **Saved route instead:** with **Walking** set to **Saved route**, the
-     hunter walks the saved steps in order and starts again at the first step
-     after the last one. It still chases **!** and clock markers; after that
-     battle it starts the current route step again. If the route was recorded
-     while you were facing another way, press the Start key facing the same way
-     as when you recorded it.
+     hunter walks the saved steps in order from the start spot to the grass
+     patch, once. After the last step it hunts in the grass there, the same as
+     **In the grass** mode. It still chases **!** and clock markers; after that
+     battle it starts the current route step again. Start the hunt where you
+     started the recording, facing the same way.
 3. When a battle starts it clicks **Run**, then **Yes**. If the Yes box does
    not show up, it clicks **Run** again (up to 8 tries). A one-letter OCR slip
    on a button word (*Ves* for *Yes*, *Continuo* for *Continue*) still counts,
@@ -123,11 +132,14 @@ sprites from eleonadventure.com.
    - **Your target** (any of the picked Eleons, and any Eleon with a rarity
      chosen under **Also stop for these rarities**): it clicks **No** (so the
      box stays open for you), plays the chime, and stops the macro.
-   - **Shiny** (the name starts with *Shiny*, for example *Shiny Puppetear*,
-     or the battle panel shows *Shiny*): with **Stop and alert on shiny
-     Eleons** on (default), it is treated as a target: it clicks **No**, plays
-     the chime and stops, even if the Eleon is not one of your targets. The
-     log shows `SHINY <name>!`. Enraged Eleons are still run from.
+   - **Shiny** (the name text starts with *Shiny*, for example *Shiny
+     Puppetear*, *Shiny Enraged Puppetear* or *Enraged Shiny Puppetear*, or
+     the battle panel says *Shiny*): with **Stop and alert on shiny Eleons** on
+     (default), it is treated as a target: it clicks **No**, plays the chime
+     and stops, even if the Eleon is not one of your targets. The log shows
+     `FOUND SHINY <name>!`. Enraged Eleons are still run from. The game does
+     not always print the word *Shiny*, and Eleon Hunter reads only the screen,
+     so a shiny is spotted only when the text says so.
    - **Not sure** (the name could not be read, has 1–2 letters, or is only a
      few letters off a target and does not match any other Eleon in your data
      file, or is at least 45% like a target while matching no other Eleon):
@@ -246,9 +258,11 @@ The **Settings** page (in the sidebar and in the tray menu) has five cards:
   alert on shiny Eleons** (on by default), **also stop for these rarities**,
   and keep the screen awake while hunting.
 - **Discord alerts** — send hunt reports on or off, the webhook URL with
-  **Save URL** and **Test webhook**. Only Discord webhook links
-  (`https://discord.com/api/webhooks/…`) are saved. In Discord: Edit Channel,
-  Integrations, Webhooks, New Webhook, Copy Webhook URL.
+  **Save URL** and **Test webhook**, and **Your Roblox name** with
+  **Save name** (optional; shown as “found by …” in the found card). Only
+  Discord webhook links (`https://discord.com/api/webhooks/…`) are saved. In
+  Discord: Edit Channel, Integrations, Webhooks, New Webhook, Copy Webhook
+  URL. The name is only typed in here; the app never reads it from Roblox.
 - **Updates** — check for updates when Eleon Hunter starts.
 
 Every change saves at once to a plain text INI file:
@@ -269,6 +283,7 @@ shiny_alert=true
 [alerts]
 discord_alerts=false
 discord_webhook=
+player_name=
 ```
 
 The Settings page shows this path and the file's save time at the top, and
@@ -310,7 +325,9 @@ boring on purpose:
   `eleon-hunter-log-*.txt` logs in its data folder; the updater saves the setup
   file to `%TEMP%\EleonHunter-Setup-x64.exe` and runs it. Route recording uses
   Windows Raw Input to read WASD keys and mouse movement while you walk; it
-  only runs between **Record route** and **Stop recording**.
+  only runs between **Record route** and **Stop recording**. The Roblox name
+  in the Discord card is typed in Settings; the app does not read it from
+  Roblox or game memory.
 - **Normal input only.** It sends ordinary keyboard and mouse input
   (`SendInput`) and reads the screen pixels with GDI and Windows OCR.
 - **Narrow permissions.** The remote wiki page may call exactly one command,
@@ -376,8 +393,8 @@ recorder, WinHTTP webhook POST) are type-checked with
 | Run / Yes / Continue / No | Windows OCR over the screen area where each button appears; clicks the centre of the word. |
 | Eleon name | Windows OCR over the *"Are you sure you want to run away from ...?"* box (the top-right battle panel is a fallback). The read is compared with your targets (60% or a substring counts as a match) and with every catchable Eleon in your data file; a closer known Eleon wins, and the rest uses similarity plus letter-change distance to the closest target. |
 | Enraged | Windows OCR over the name panel in the top right. |
-| Shiny | The word *Shiny* before the name (in the run-away box or the top-right battle panel); the target match uses the name without *Shiny*. |
-| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The hunter replays them with the same key and mouse input it uses for walking. |
+| Shiny | The word *Shiny* before the name (in the run-away box or the top-right battle panel, in any order with *Enraged*); the target match uses the name without *Shiny* and *Enraged*. Eleon Hunter cannot read the game model's skin (that needs game memory), so it cannot spot a shiny that has no *Shiny* text on screen. |
+| Saved route | Steps recorded with Windows Raw Input while you walk: WASD keys held, seconds, and camera turn in pixels while the right mouse button is held. The hunter replays them once with the same key and mouse input it uses for walking, then hunts in the grass at the end; after a battle or marker the current step starts again. |
 | Stuck | Small screenshots are compared once per second; no change means it backs off. If it keeps hitting the same wall, it turns the camera and walks another way for a moment. |
 
 The auto-walk never claims to be perfect. If something on screen cannot be

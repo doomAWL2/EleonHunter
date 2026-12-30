@@ -566,6 +566,7 @@ function buildHunterView() {
     routeState,
     routeGrassBtn,
     routeSavedBtn,
+    routeSeg,
     routeSelect,
     routeDelete,
     recordBtn,
@@ -668,7 +669,7 @@ function buildHunterView() {
         state.routeNote = "";
         state.routeNoteBad = false;
         onRoutesChanged(view);
-        addLog(`Saved route “${state.routes.selected}”. Walking is set to Saved route; it walks the route in a loop and still stops for markers.`);
+        addLog(`Saved route “${state.routes.selected}”. Walking is set to Saved route: the hunter walks it to the end, then hunts in the grass there.`);
       })
       .catch((err) => setRouteNote(errText(err), true));
   });
@@ -801,9 +802,9 @@ function renderRoute() {
   } else if (state.routeNote) {
     hint = state.routeNote;
   } else if (!routes.length) {
-    hint = "Walk in the grass like now, or record your own path: press Record route, walk it in Roblox yourself, then stop and save. The hunter walks the route in a loop and still stops for ! markers.";
+    hint = "In the grass: short steps with a walk back to the spot every few seconds. Or record your own path to a far grass patch: press Record route, walk it in Roblox yourself, then stop and save. The hunter walks it once, then hunts in the grass there.";
   } else if (mode === "route") {
-    hint = `The hunter walks “${r.selected}” in a loop and stops for ! and clock markers. It starts the route again after the last step.`;
+    hint = `The hunter walks “${r.selected}” to the end, then hunts in the grass there. It still stops for ! and clock markers; after a battle or marker it starts the current route step again.`;
   } else {
     hint = "In the grass: short grass steps with a walk back to the spot every few seconds.";
   }

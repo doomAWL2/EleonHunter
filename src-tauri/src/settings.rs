@@ -69,6 +69,8 @@ pub struct Settings {
     pub discord_alerts: bool,
     /// The Discord webhook URL (empty when alerts are off).
     pub discord_webhook: String,
+    /// Optional Roblox name shown in Discord messages ("Found by ...").
+    pub player_name: String,
     /// Rarities (lowercase ids) that also stop the hunt.
     pub rarity_targets: Vec<String>,
     /// Show the small stats bar over the game while hunting.
@@ -101,6 +103,7 @@ impl Default for Settings {
             shiny_alert: true,
             discord_alerts: false,
             discord_webhook: String::new(),
+            player_name: String::new(),
             rarity_targets: Vec::new(),
             overlay: true,
         }
@@ -185,6 +188,15 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
         return Err("That is not a Discord webhook URL. In Discord: Edit Channel, Integrations, Webhooks, Copy Webhook URL.".to_string());
     }
     settings.discord_webhook = link;
+    // The name shown in Discord messages: letters, numbers, spaces, - and _.
+    let name: String = settings
+        .player_name
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+        .take(24)
+        .collect();
+    settings.player_name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut rarities: Vec<String> = Vec::new();
     for raw in &settings.rarity_targets {
         let id = raw.trim().to_ascii_lowercase();
@@ -247,6 +259,7 @@ pub fn to_ini(settings: &Settings) -> String {
     out.push_str("\n[alerts]\n");
     out.push_str(&format!("discord_alerts={}\n", yes_no(settings.discord_alerts)));
     out.push_str(&format!("discord_webhook={}\n", settings.discord_webhook));
+    out.push_str(&format!("player_name={}\n", settings.player_name));
 
     out.push_str("\n[updates]\n");
     out.push_str(&format!("check_updates={}\n", yes_no(settings.check_updates)));
@@ -309,6 +322,7 @@ pub fn from_ini(text: &str) -> Settings {
             "shiny_alert" => s.shiny_alert = parse_bool(value, d.shiny_alert),
             "discord_alerts" => s.discord_alerts = parse_bool(value, d.discord_alerts),
             "discord_webhook" => s.discord_webhook = value.to_string(),
+            "player_name" => s.player_name = value.to_string(),
             "rarity_targets" => {
                 s.rarity_targets = value
                     .split([',', ' '])
@@ -465,6 +479,7 @@ mod tests {
         s.shiny_alert = false;
         s.discord_alerts = true;
         s.discord_webhook = "https://discord.com/api/webhooks/42/abc_DEF-123".to_string();
+        s.player_name = "Ash_01".to_string();
         s.rarity_targets = vec!["rare".to_string(), "mythical".to_string()];
         s.overlay = false;
         let text = to_ini(&sanitize(s.clone()).unwrap());
@@ -480,6 +495,7 @@ mod tests {
         assert!(!back.anti_afk && back.anti_afk_minutes == 9);
         assert!(!back.shiny_alert && back.discord_alerts);
         assert_eq!(back.discord_webhook, "https://discord.com/api/webhooks/42/abc_DEF-123");
+        assert_eq!(back.player_name, "Ash_01");
         assert_eq!(back.rarity_targets, vec!["rare".to_string(), "mythical".to_string()]);
         assert!(!back.overlay);
     }
@@ -496,6 +512,15 @@ mod tests {
         let mut s = Settings::default();
         s.discord_webhook = String::new();
         assert!(sanitize(s).is_ok());
+    }
+
+    #[test]
+    fn player_name_is_cleaned() {
+        let mut s = Settings::default();
+        s.player_name = "  Ash_01!  @@@  <b>\n ".to_string();
+        let clean = sanitize(s).unwrap();
+        assert_eq!(clean.player_name, "Ash_01 b");
+        assert_eq!(Settings::default().player_name, "");
     }
 
     #[test]

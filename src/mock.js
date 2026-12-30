@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = {
   shinyAlert: true,
   discordAlerts: false,
   discordWebhook: "",
+  playerName: "",
   rarityTargets: [],
   overlay: true,
 };
@@ -328,6 +329,14 @@ export function createMock() {
       if (clean.startKey && clean.stopKey && Number(clean.startKey.code) === Number(clean.stopKey.code)) {
         throw new Error("Start hunt and Stop hunt must use different keys.");
       }
+      const hook = typeof clean.discordWebhook === "string" ? clean.discordWebhook.trim() : "";
+      if (hook && !WEBHOOK_RE.test(hook)) {
+        throw new Error("That is not a Discord webhook URL. In Discord: Edit Channel, Integrations, Webhooks, Copy Webhook URL.");
+      }
+      clean.discordWebhook = hook;
+      if (typeof clean.playerName === "string") {
+        clean.playerName = clean.playerName.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, " ").slice(0, 24);
+      }
       settings = clean;
       try {
         window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -338,7 +347,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.0";
+      return "0.5.1";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -346,14 +355,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.0",
-          latest: "0.5.1",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.1/EleonHunter-Setup-x64.exe",
+          current: "0.5.1",
+          latest: "0.5.2",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.2/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.0", latest: "0.5.0", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.1", latest: "0.5.1", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {

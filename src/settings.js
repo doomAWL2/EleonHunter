@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = {
   shinyAlert: true,
   discordAlerts: false,
   discordWebhook: "",
+  playerName: "",
   rarityTargets: [],
   overlay: true,
 };
@@ -133,6 +134,7 @@ function normalize(raw) {
     shinyAlert: s.shinyAlert !== false,
     discordAlerts: s.discordAlerts === true,
     discordWebhook: typeof s.discordWebhook === "string" ? s.discordWebhook.trim().slice(0, 300) : "",
+    playerName: typeof s.playerName === "string" ? s.playerName.trim().slice(0, 24) : "",
     rarityTargets: Array.isArray(s.rarityTargets)
       ? [...new Set(s.rarityTargets.map((r) => String(r).toLowerCase()).filter((r) => RARITY_TARGETS.some((x) => x.id === r)))]
       : [],
@@ -605,7 +607,7 @@ export function createSettingsPage({ container, onChange }) {
 
     const alerts = card(
       "Discord alerts",
-      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found, paused, or stopped, with the number of encounters and the hunt time. Nothing is sent while the switch is off or no URL is saved."
+      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found (with the Eleon's sprite from the wiki and your name), paused, or stopped, with the number of encounters and the hunt time. Nothing is sent while the switch is off or no URL is saved."
     );
     alerts.append(
       toggleRow(
@@ -671,7 +673,37 @@ export function createSettingsPage({ container, onChange }) {
       hookWrap.append(el("div", "webhook-note" + (webhookNote.bad ? " error" : ""), webhookNote.text));
     }
     hookRow.control.append(hookWrap);
-    alerts.append(hookRow);
+    const nameRow = row(
+      "Your Roblox name (optional)",
+      "Shown in Discord when an Eleon is found, for example “Found by Name”. Letters, numbers, spaces, - and _; up to 24 characters. Nothing is looked up or read from Roblox."
+    );
+    const nameWrap = el("div", "webhook-wrap");
+    const nameInput = el("input", "url-input");
+    nameInput.type = "text";
+    nameInput.placeholder = "Roblox name";
+    nameInput.maxLength = 24;
+    nameInput.value = current.playerName || "";
+    nameInput.spellcheck = false;
+    nameInput.autocomplete = "off";
+    nameInput.setAttribute("aria-label", "Your Roblox name");
+    nameInput.dataset.setting = "playerName";
+    const nameButtons = el("div", "webhook-buttons");
+    const saveName = el("button", "mini-btn ok", "Save name");
+    saveName.type = "button";
+    saveName.dataset.setting = "playerNameSave";
+    saveName.addEventListener("click", () => {
+      const value = nameInput.value.trim();
+      if (value === (current.playerName || "")) {
+        flashNote("Roblox name is unchanged.");
+        return;
+      }
+      webhookNote = null;
+      patch({ playerName: value });
+    });
+    nameButtons.append(saveName);
+    nameWrap.append(nameInput, nameButtons);
+    nameRow.control.append(nameWrap);
+    alerts.append(hookRow.node, nameRow.node);
     grid.append(alerts);
 
     const updates = card("Updates", "");

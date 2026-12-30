@@ -68,7 +68,7 @@ pub struct HuntOptions {
     pub anti_afk_seconds: f32,
     /// Stop and chime when a Shiny Eleon shows up, even if it is not a target.
     pub shiny_alert: bool,
-    /// Steps of a saved route to walk in a loop. Empty = pace in the grass.
+    /// Steps of a saved route to walk to the grass, once. Empty = pace in the grass.
     pub route: Vec<RouteStep>,
     /// Names of all Eleons that can be caught in the wild. Used to tell an
     /// unclear read from a different Eleon that looks a bit like a target.
@@ -222,15 +222,17 @@ struct Hunt {
     /// Until when clock markers are left alone.
     timer_ignore_until: Instant,
     timer_logged: bool,
-    /// Saved route steps to walk in a loop (empty = pace in the grass).
+    /// Saved route steps to walk to the grass, once (empty = pace in the grass).
     route: Vec<RouteStep>,
-    /// Next route step to start.
+    /// Next route step to start. At `route.len()` the route is done.
     route_at: usize,
     /// When the current route step started (None = between steps).
     route_started: Option<Instant>,
     /// How long the current route step lasts.
     route_len: Duration,
     route_announced: bool,
+    /// True after the last route step: grass pacing takes over at that spot.
+    route_finished: bool,
     /// Last time the user touched the keyboard or mouse.
     last_user: Instant,
     /// Last time the anti-AFK Jump was pressed.
@@ -267,6 +269,7 @@ impl Hunt {
             route_started: None,
             route_len: Duration::ZERO,
             route_announced: false,
+            route_finished: false,
             last_user: now,
             last_afk: now,
             seen_input: input::last_input_tick(),
@@ -411,11 +414,18 @@ impl Hunt {
         self.turn_camera(false, 0.0);
     }
 
+    /// True while the saved route still has steps left to walk.
+    fn route_pending(&self) -> bool {
+        self.route_at < self.route.len()
+    }
+
     /// One look at the saved route while looking for markers: start the next
     /// step (keys held and camera turn) and end it when its time is over.
-    /// Steps run in order and start again at the top after the last one.
+    /// Steps run in order, once. After the last step the hunter hunts in the
+    /// grass where the route ends, the same as In the grass mode. After a
+    /// battle or a marker chase the current step starts again.
     fn follow_route(&mut self, now: Instant) {
-        if self.route.is_empty() {
+        if !self.route_pending() {
             return;
         }
         if let Some(started) = self.route_started {
@@ -423,16 +433,21 @@ impl Hunt {
                 self.hold(&[]);
                 self.turn_camera(false, 0.0);
                 self.route_started = None;
-                self.route_at = (self.route_at + 1) % self.route.len();
+                self.route_at += 1;
+                if !self.route_pending() && !self.route_finished {
+                    self.route_finished = true;
+                    self.log("Reached the end of the saved route. Hunting in the grass here.");
+                    // Grass pacing starts at this spot: the route's own moves
+                    // are not a trail to walk back along.
+                    self.trail.clear(now);
+                    self.home_at = now;
+                }
             }
             return;
         }
-        if self.route_at >= self.route.len() {
-            self.route_at = 0;
-        }
         if !self.route_announced {
             self.route_announced = true;
-            self.log("On the saved route. Walking it in a loop; it still stops for markers.");
+            self.log("On the saved route. Walking it to the end, then hunting in the grass there.");
         }
         let step = self.route[self.route_at].clone();
         if step.turn != 0 {
@@ -854,13 +869,13 @@ impl Hunt {
                         self.hold(&keys);
                     } else {
                         before = None;
-                        if self.pace_stop.is_none() {
+                        if self.pace_stop.is_none() && !self.route_pending() {
                             // Let go of the keys used to walk toward a lost marker.
                             self.hold(&[]);
                         }
                         self.end_pace(now);
-                        if self.pace_stop.is_none() && !self.route.is_empty() {
-                            // Saved route mode: walk the recorded steps in a loop.
+                        if self.pace_stop.is_none() && self.route_pending() {
+                            // Saved route mode: walk the recorded steps to the grass.
                             self.follow_route(now);
                         } else if self.pace_stop.is_none() {
                             // Stay in the area: after a few seconds of pacing
@@ -1208,7 +1223,7 @@ impl Hunt {
             )
         } else {
             format!(
-                "Hunting {}. Walking the saved route and keeping the game in front.",
+                "Hunting {}. On the saved route: walking it to the grass, then hunting there. Keep the game in front.",
                 self.targets.join(", ")
             )
         };

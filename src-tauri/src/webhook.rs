@@ -40,6 +40,105 @@ pub fn body(content: &str) -> String {
     json!({ "username": "Eleon Hunter", "content": content }).to_string()
 }
 
+/// The found Eleon as shown in the Discord card. The sprite is the wiki link
+/// the Hunter list uses too, so Discord shows the same picture.
+pub struct FoundCard {
+    pub title: String,
+    pub shiny: bool,
+    pub sprite: String,
+    pub rarity: String,
+    pub location: String,
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn rarity_color(rarity: &str, shiny: bool) -> u32 {
+    if shiny {
+        return 0xfacc15;
+    }
+    match rarity.trim().to_ascii_lowercase().as_str() {
+        "common" => 0x94a3b8,
+        "rare" => 0x60a5fa,
+        "legendary" => 0xfbbf24,
+        "mythical" => 0xe879f9,
+        _ => 0x38bdf8,
+    }
+}
+
+fn found_count(encounters: u32, seconds: u64) -> String {
+    format!(
+        "{encounters} encounter{} in {}",
+        if encounters == 1 { "" } else { "s" },
+        clock(seconds)
+    )
+}
+
+/// The text line for a found Eleon: title, who found it (when a name is set),
+/// encounters and hunt time.
+pub fn found_line(title: &str, hunter: &str, encounters: u32, seconds: u64) -> String {
+    let hunter = clip(hunter, 24);
+    let by = if hunter.is_empty() {
+        String::new()
+    } else {
+        format!(" by **{hunter}**")
+    };
+    format!("**{title}** found{by}! {}.", found_count(encounters, seconds))
+}
+
+/// JSON body for a found Eleon: the text line plus an embed with the sprite
+/// from the wiki, the description, rarity, place, encounters and hunt time.
+pub fn found_body(card: &FoundCard, hunter: &str, encounters: u32, seconds: u64) -> String {
+    let title = clip(&card.title, 120);
+    let title = if title.is_empty() { "Eleon".to_string() } else { title };
+    let hunter = clip(hunter, 24);
+    let mut fields: Vec<serde_json::Value> = Vec::new();
+    let rarity = clip(&card.rarity, 40);
+    if !rarity.is_empty() {
+        fields.push(json!({ "name": "Rarity", "value": rarity, "inline": true }));
+    }
+    fields.push(json!({ "name": "Encounters", "value": encounters.to_string(), "inline": true }));
+    fields.push(json!({ "name": "Hunt time", "value": clock(seconds), "inline": true }));
+    let place = clip(&card.location, 200);
+    if !place.is_empty() {
+        fields.push(json!({ "name": "Where", "value": place, "inline": false }));
+    }
+    let mut embed = json!({
+        "title": title,
+        "description": if card.shiny {
+            "Shiny Eleon found! The hunt stopped with the battle open."
+        } else {
+            "Target found! The hunt stopped with the battle open."
+        },
+        "color": rarity_color(&card.rarity, card.shiny),
+        "fields": fields,
+        "footer": { "text": if hunter.is_empty() {
+            "Eleon Hunter".to_string()
+        } else {
+            format!("Eleon Hunter · found by {hunter}")
+        } },
+    });
+    let sprite = card.sprite.trim();
+    // Only the wiki's own image links are put in the message.
+    if sprite.starts_with("https://eleonadventure.com/") {
+        embed["thumbnail"] = json!({ "url": sprite });
+    }
+    json!({
+        "username": "Eleon Hunter",
+        "content": found_line(&title, &hunter, encounters, seconds),
+        "embeds": [embed],
+    })
+    .to_string()
+}
+
 fn title_words(text: &str) -> String {
     text.split_whitespace()
         .map(|word| {
@@ -122,10 +221,15 @@ pub fn test_text() -> String {
 
 /// Send one message to the webhook. Blocking, so call it from a worker thread.
 pub fn send(url: &str, content: &str) -> Result<(), String> {
+    send_body(url, &body(content))
+}
+
+/// Send a ready JSON body (for example the found Eleon card) to the webhook.
+pub fn send_body(url: &str, json_body: &str) -> Result<(), String> {
     if !valid_url(url) {
         return Err("That is not a Discord webhook URL.".to_string());
     }
-    net::post(url.trim(), &body(content))
+    net::post(url.trim(), json_body)
 }
 
 #[cfg(target_os = "windows")]
@@ -341,5 +445,40 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["content"], "He said \"hi\"\nline 2");
         assert_eq!(value["username"], "Eleon Hunter");
+    }
+
+    #[test]
+    fn found_card_has_sprite_and_hunter() {
+        let card = FoundCard {
+            title: "Shiny Puppetear".to_string(),
+            shiny: true,
+            sprite: "https://eleonadventure.com/images/eleons/puppetear.webp".to_string(),
+            rarity: "Mythical".to_string(),
+            location: "Whispering Woods".to_string(),
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&found_body(&card, "Ash_01", 12, 185)).unwrap();
+        assert_eq!(value["content"], "**Shiny Puppetear** found by **Ash_01**! 12 encounters in 3m 05s.");
+        let embed = &value["embeds"][0];
+        assert_eq!(embed["title"], "Shiny Puppetear");
+        assert_eq!(embed["thumbnail"]["url"], "https://eleonadventure.com/images/eleons/puppetear.webp");
+        assert_eq!(embed["color"], 0xfacc15);
+        assert_eq!(embed["fields"][0]["value"], "Mythical");
+        assert_eq!(embed["fields"][1]["value"], "12");
+        assert_eq!(embed["fields"][2]["value"], "3m 05s");
+        assert!(embed["footer"]["text"].as_str().unwrap().contains("found by Ash_01"));
+
+        // Without a name and sprite the card still works and drops the picture.
+        let plain = FoundCard {
+            title: "Merringe".to_string(),
+            shiny: false,
+            sprite: "http://evil.test/x.png".to_string(),
+            rarity: "Common".to_string(),
+            location: String::new(),
+        };
+        let value: serde_json::Value = serde_json::from_str(&found_body(&plain, "", 1, 12)).unwrap();
+        assert_eq!(value["content"], "**Merringe** found! 1 encounter in 12s.");
+        assert!(value["embeds"][0].get("thumbnail").is_none());
+        assert_eq!(value["embeds"][0]["color"], 0x94a3b8);
     }
 }
