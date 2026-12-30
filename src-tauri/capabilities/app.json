@@ -36,6 +36,7 @@
     "allow-delete-route",
     "allow-select-route",
     "allow-save-log",
-    "allow-test-webhook"
+    "allow-test-webhook",
+    "allow-save-names"
   ]
 }

@@ -31,7 +31,10 @@ const DEFAULT_SETTINGS = {
   shinyAlert: true,
   discordAlerts: false,
   discordWebhook: "",
-  playerName: "",
+  discordName: "",
+  robloxName: "",
+  robloxDisplay: "",
+  discordId: "",
   rarityTargets: [],
   overlay: true,
 };
@@ -334,9 +337,16 @@ export function createMock() {
         throw new Error("That is not a Discord webhook URL. In Discord: Edit Channel, Integrations, Webhooks, Copy Webhook URL.");
       }
       clean.discordWebhook = hook;
-      if (typeof clean.playerName === "string") {
-        clean.playerName = clean.playerName.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, " ").slice(0, 24);
-      }
+      clean.discordName =
+        typeof clean.discordName === "string"
+          ? clean.discordName.trim().replace(/^@+/, "").replace(/[^A-Za-z0-9._]/g, "").slice(0, 32)
+          : "";
+      clean.robloxName = typeof clean.robloxName === "string" ? clean.robloxName.trim().replace(/[^A-Za-z0-9_]/g, "").slice(0, 20) : "";
+      clean.robloxDisplay =
+        typeof clean.robloxDisplay === "string"
+          ? clean.robloxDisplay.trim().replace(/[^A-Za-z0-9 ._-]/g, "").replace(/\s+/g, " ").slice(0, 32)
+          : "";
+      clean.discordId = typeof clean.discordId === "string" ? clean.discordId.trim().replace(/\D/g, "").slice(0, 20) : "";
       settings = clean;
       try {
         window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -347,7 +357,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.1";
+      return "0.5.2";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -355,14 +365,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.1",
-          latest: "0.5.2",
-          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.2/EleonHunter-Setup-x64.exe",
+          current: "0.5.2",
+          latest: "0.5.3",
+          url: "https://github.com/doomAWL2/EleonHunter/releases/download/v0.5.3/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.1", latest: "0.5.1", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.2", latest: "0.5.2", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -480,6 +490,59 @@ export function createMock() {
         throw new Error("Paste a Discord webhook URL first (Edit Channel, Integrations, Webhooks).");
       }
       return "Preview only: in the desktop app a test message is sent to the channel.";
+    },
+    async saveNames(discordName, robloxName, discordId) {
+      const d = String(discordName ?? "").trim().replace(/^@+/, "");
+      const r = String(robloxName ?? "").trim();
+      const id = String(discordId ?? "").trim();
+      if (d && !/^[A-Za-z0-9._]{2,32}$/.test(d)) {
+        throw new Error("A Discord username has 2 to 32 letters, numbers, . or _ .");
+      }
+      if (r && !/^[A-Za-z0-9_]{3,20}$/.test(r)) {
+        throw new Error("A Roblox username has 3 to 20 letters, numbers or _ .");
+      }
+      if (id && !/^\d{17,20}$/.test(id)) {
+        throw new Error("A Discord user ID is a number with 17 to 20 digits. In Discord: right-click your name, Copy User ID.");
+      }
+      // Preview: the desktop app asks the Roblox website for the display name.
+      let canon = r;
+      let display = "";
+      if (r.toLowerCase() === "doomseemsdoomed") {
+        // Roblox answers with the real spelling and display name for any letter case.
+        canon = "DoomSeemsDoomed";
+        display = "Doom";
+      }
+      settings.discordName = d;
+      settings.robloxName = canon;
+      settings.robloxDisplay = display;
+      settings.discordId = id;
+      try {
+        window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (err) {
+        /* storage may be blocked; the settings still work for this tab */
+      }
+      const label = canon
+        ? display && display.toLowerCase() !== canon.toLowerCase()
+          ? `${display}[${canon}]`
+          : canon
+        : d;
+      const ping = !!id;
+      const pingNote = d
+        ? ping
+          ? `Ping ready: @${d} is pinged when an Eleon is found or the hunt pauses.`
+          : "Preview: the desktop app looks your Discord user up from the username when the server's public member list is on. If the ping does not work, add your Discord user ID."
+        : "";
+      emit("settings-changed", JSON.parse(JSON.stringify(settings)));
+      return {
+        discordName: d,
+        robloxName: canon,
+        robloxDisplay: display,
+        discordId: id,
+        label,
+        ping,
+        pingNote,
+        problem: "",
+      };
     },
     listen(event, handler) {
       if (!listeners.has(event)) listeners.set(event, new Set());

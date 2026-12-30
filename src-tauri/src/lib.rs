@@ -757,7 +757,10 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     let alert_url = webhook_target(&settings);
     let alert_sink = alert_url.clone();
     let alert_targets = picked.clone();
-    let alert_hunter = settings.player_name.clone();
+    let alert_hunter = alert_label(&settings);
+    let start_hunter = alert_hunter.clone();
+    let alert_discord = settings.discord_name.trim().to_string();
+    let alert_discord_id = settings.discord_id.trim().to_string();
     let alert_cards = cards.clone();
     let alert_route = route_pick.as_ref().map(|(name, _)| name.clone());
     let sink = move |event: eleon_core::HuntEvent| match event {
@@ -798,8 +801,9 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
             let seconds = now_ms().saturating_sub(started_at) / 1000;
             if let Some(url) = alert_sink.clone() {
                 // Found: a card with the Eleon's sprite from the wiki, rarity,
-                // place, encounters, time and (when set) the hunter's name.
-                let body = if found {
+                // place, encounters, time and (when set) "found by" the
+                // hunter's Display[Username]. Paused: text plus a ping.
+                let card = if found {
                     let raw = target.trim();
                     let (shiny, base) = match raw.strip_prefix("shiny ") {
                         Some(rest) => (true, rest.trim()),
@@ -807,7 +811,7 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
                     };
                     let name = title_case(base);
                     if name.is_empty() {
-                        webhook::body(&webhook::finished_text(true, false, &target, &reason, encounters, seconds))
+                        None
                     } else {
                         let key = base.to_ascii_lowercase();
                         let hit = alert_cards.iter().find(|(n, _, _, _)| *n == key);
@@ -815,19 +819,37 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
                         if sprite.is_empty() {
                             sprite = wiki_sprite(&name);
                         }
-                        let card = webhook::FoundCard {
+                        Some(webhook::FoundCard {
                             title: if shiny { format!("Shiny {name}") } else { name },
                             shiny,
                             sprite,
                             rarity: hit.map(|(_, _, r, _)| r.clone()).unwrap_or_default(),
                             location: hit.map(|(_, _, _, l)| l.clone()).unwrap_or_default(),
-                        };
-                        webhook::found_body(&card, &alert_hunter, encounters, seconds)
+                        })
                     }
                 } else {
-                    webhook::body(&webhook::finished_text(found, paused, &target, &reason, encounters, seconds))
+                    None
                 };
+                let text = if card.is_none() {
+                    webhook::finished_text(found, paused, &target, &reason, encounters, seconds)
+                } else {
+                    String::new()
+                };
+                let was_paused = paused && !found;
+                let paused_reason = reason.clone();
+                let label = alert_hunter.clone();
+                let dname = alert_discord.clone();
+                let did = alert_discord_id.clone();
                 std::thread::spawn(move || {
+                    let body = if let Some(card) = &card {
+                        let who = alert_who(&url, &label, &dname, &did, true);
+                        webhook::found_body(card, &who, encounters, seconds)
+                    } else if was_paused {
+                        let who = alert_who(&url, &label, &dname, &did, true);
+                        webhook::paused_body(&paused_reason, encounters, seconds, &who)
+                    } else {
+                        webhook::body(&text)
+                    };
                     let _ = webhook::send_body(&url, &body);
                 });
             }
@@ -883,7 +905,7 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
             }
             show_overlay(app, true);
             if let Some(url) = start_alert_url {
-                let text = webhook::started_text(&alert_targets, alert_route.as_deref());
+                let text = webhook::started_text(&alert_targets, alert_route.as_deref(), &start_hunter);
                 std::thread::spawn(move || {
                     let _ = webhook::send(&url, &text);
                 });
@@ -1199,6 +1221,37 @@ fn wiki_sprite(name: &str) -> String {
     }
 }
 
+/// The name shown in Discord messages: Display[RobloxUsername], or the
+/// Discord username when no Roblox name is saved.
+fn alert_label(settings: &settings::Settings) -> String {
+    let roblox = settings.roblox_name.trim();
+    let discord = settings.discord_name.trim();
+    if !roblox.is_empty() {
+        webhook::user_label(&settings.roblox_display, roblox)
+    } else if !discord.is_empty() {
+        webhook::user_label("", discord)
+    } else {
+        String::new()
+    }
+}
+
+/// Who gets an alert: the label plus the Discord user id to ping. A saved id
+/// is used first; without one the id is looked up from the server's public
+/// member list when `allow_lookup` is set.
+fn alert_who(url: &str, label: &str, discord_name: &str, discord_id: &str, allow_lookup: bool) -> webhook::Who {
+    let ping = if !discord_id.trim().is_empty() {
+        discord_id.trim().to_string()
+    } else if allow_lookup && !discord_name.trim().is_empty() {
+        webhook::resolve_discord_id(url, discord_name).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    webhook::Who {
+        label: label.to_string(),
+        ping,
+    }
+}
+
 /// The webhook to send hunt reports to, when Discord alerts are on and the
 /// saved link is a real Discord webhook.
 fn webhook_target(settings: &settings::Settings) -> Option<String> {
@@ -1375,6 +1428,118 @@ async fn test_webhook(url: String) -> Result<String, String> {
         .await
         .map_err(|e| format!("The webhook test did not finish: {e}"))??;
     Ok("Test message sent. Check the Discord channel.".to_string())
+}
+
+/// What the Settings page shows after "Save names".
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NamesView {
+    discord_name: String,
+    roblox_name: String,
+    roblox_display: String,
+    discord_id: String,
+    /// Display[Username] as shown in Discord messages.
+    label: String,
+    /// True when a Discord user will be pinged in the found message.
+    ping: bool,
+    /// Empty, or what the user should know about the ping.
+    ping_note: String,
+    /// Empty, or what went wrong with the Roblox lookup (the names are saved anyway).
+    problem: String,
+}
+
+/// Save the Discord and Roblox usernames and the optional Discord user ID.
+/// The Roblox display name is looked up on the Roblox website (any letter
+/// case works), so messages show Display[Username] and ping the Discord user.
+#[tauri::command]
+async fn save_names(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    discord_name: String,
+    roblox_name: String,
+    discord_id: String,
+) -> Result<NamesView, String> {
+    let discord = discord_name.trim().trim_start_matches('@').to_string();
+    let roblox = roblox_name.trim().to_string();
+    let id = discord_id.trim().to_string();
+    if !discord.is_empty() && !webhook::valid_discord_name(&discord) {
+        return Err("A Discord username has 2 to 32 letters, numbers, . or _ .".to_string());
+    }
+    if !roblox.is_empty() && !webhook::valid_roblox_name(&roblox) {
+        return Err("A Roblox username has 3 to 20 letters, numbers or _ .".to_string());
+    }
+    if !id.is_empty() && !webhook::valid_discord_id(&id) {
+        return Err("A Discord user ID is a number with 17 to 20 digits. In Discord: right-click your name, Copy User ID.".to_string());
+    }
+    // Look up the Roblox display name. The names still save when Roblox
+    // cannot be asked (for example offline); a name Roblox does not know is
+    // refused so a typo is fixed before it is stored.
+    let (roblox, roblox_display, problem) = if roblox.is_empty() {
+        (String::new(), String::new(), String::new())
+    } else {
+        let wanted = roblox.clone();
+        let found = tauri::async_runtime::spawn_blocking(move || webhook::lookup_roblox(&wanted))
+            .await
+            .unwrap_or_else(|e| Err(format!("The Roblox name lookup did not finish: {e}")));
+        match found {
+            Ok((name, display)) => (name, display, String::new()),
+            Err(e) if e == webhook::NO_ROBLOX_USER => return Err(e),
+            Err(e) => (roblox, String::new(), format!("{e} The name was saved without a display name.")),
+        }
+    };
+    let stored;
+    {
+        let mut settings = state.settings.lock().unwrap().clone();
+        settings.discord_name = discord;
+        settings.roblox_name = roblox;
+        settings.roblox_display = roblox_display;
+        settings.discord_id = id;
+        let clean = settings::sanitize(settings)?;
+        let path = settings_path(&app);
+        settings::save(&path, &clean)?;
+        stored = settings::load(&path, None);
+        *state.settings.lock().unwrap() = stored.clone();
+        *state.settings_problem.lock().unwrap() = None;
+    }
+    let _ = app.emit_to(APP_WEBVIEW, "settings-changed", stored.clone());
+    emit_state(&app);
+
+    let label = alert_label(&stored);
+    let mut ping = !stored.discord_id.is_empty();
+    let has_hook = webhook::valid_url(stored.discord_webhook.trim());
+    if !ping && !stored.discord_name.is_empty() && has_hook {
+        // Try the server's public member list now, so the page can say if a
+        // ping will work. At send time the app looks it up again if needed.
+        let hook = stored.discord_webhook.clone();
+        let who = stored.discord_name.clone();
+        let resolved = tauri::async_runtime::spawn_blocking(move || webhook::resolve_discord_id(&hook, &who))
+            .await
+            .ok()
+            .flatten();
+        ping = resolved.is_some();
+    }
+    let ping_note = if stored.discord_name.is_empty() {
+        String::new()
+    } else if ping {
+        format!(
+            "Ping ready: @{} is pinged when an Eleon is found or the hunt pauses.",
+            stored.discord_name
+        )
+    } else if !has_hook {
+        "No ping check yet: save the webhook URL first, then press Save names again. If the ping still does not work, add your Discord user ID.".to_string()
+    } else {
+        "No ping yet: the app could not find your Discord user from the username (the server's public member list is off or does not show you). Add your Discord user ID: in Discord, Settings, Advanced, Developer Mode, then right-click your name and Copy User ID.".to_string()
+    };
+    Ok(NamesView {
+        discord_name: stored.discord_name.clone(),
+        roblox_name: stored.roblox_name.clone(),
+        roblox_display: stored.roblox_display.clone(),
+        discord_id: stored.discord_id.clone(),
+        label,
+        ping,
+        ping_note,
+        problem,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1669,7 +1834,8 @@ pub fn run() {
             delete_route,
             select_route,
             save_log,
-            test_webhook
+            test_webhook,
+            save_names
         ])
         .setup(|app| {
             let handle = app.handle().clone();

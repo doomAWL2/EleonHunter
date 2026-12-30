@@ -69,8 +69,17 @@ pub struct Settings {
     pub discord_alerts: bool,
     /// The Discord webhook URL (empty when alerts are off).
     pub discord_webhook: String,
-    /// Optional Roblox name shown in Discord messages ("Found by ...").
-    pub player_name: String,
+    /// Your Discord username (optional; not case sensitive). Shown and
+    /// pinged in Discord messages when the app can find your Discord user.
+    pub discord_name: String,
+    /// Your Roblox username (optional; not case sensitive). Shown as
+    /// Display[Username] in Discord messages.
+    pub roblox_name: String,
+    /// Roblox display name looked up on the Roblox website for `roblox_name`.
+    pub roblox_display: String,
+    /// Your Discord user ID (numbers only, optional). Needed for the ping
+    /// when the server's public member list does not show you.
+    pub discord_id: String,
     /// Rarities (lowercase ids) that also stop the hunt.
     pub rarity_targets: Vec<String>,
     /// Show the small stats bar over the game while hunting.
@@ -103,7 +112,10 @@ impl Default for Settings {
             shiny_alert: true,
             discord_alerts: false,
             discord_webhook: String::new(),
-            player_name: String::new(),
+            discord_name: String::new(),
+            roblox_name: String::new(),
+            roblox_display: String::new(),
+            discord_id: String::new(),
             rarity_targets: Vec::new(),
             overlay: true,
         }
@@ -188,15 +200,42 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
         return Err("That is not a Discord webhook URL. In Discord: Edit Channel, Integrations, Webhooks, Copy Webhook URL.".to_string());
     }
     settings.discord_webhook = link;
-    // The name shown in Discord messages: letters, numbers, spaces, - and _.
-    let name: String = settings
-        .player_name
+    // Names shown in Discord messages. Discord usernames: letters, numbers,
+    // . and _ (a leading @ is dropped). Roblox usernames: letters, numbers
+    // and _. The Roblox display name may also have spaces, - and . .
+    let discord: String = settings
+        .discord_name
+        .trim()
+        .trim_start_matches('@')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
+        .take(32)
+        .collect();
+    settings.discord_name = discord;
+    let roblox: String = settings
+        .roblox_name
         .trim()
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'))
-        .take(24)
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(20)
         .collect();
-    settings.player_name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    settings.roblox_name = roblox;
+    let display: String = settings
+        .roblox_display
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.'))
+        .take(32)
+        .collect();
+    settings.roblox_display = display.split_whitespace().collect::<Vec<_>>().join(" ");
+    let id: String = settings
+        .discord_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(20)
+        .collect();
+    settings.discord_id = id;
     let mut rarities: Vec<String> = Vec::new();
     for raw in &settings.rarity_targets {
         let id = raw.trim().to_ascii_lowercase();
@@ -259,7 +298,10 @@ pub fn to_ini(settings: &Settings) -> String {
     out.push_str("\n[alerts]\n");
     out.push_str(&format!("discord_alerts={}\n", yes_no(settings.discord_alerts)));
     out.push_str(&format!("discord_webhook={}\n", settings.discord_webhook));
-    out.push_str(&format!("player_name={}\n", settings.player_name));
+    out.push_str(&format!("discord_name={}\n", settings.discord_name));
+    out.push_str(&format!("roblox_name={}\n", settings.roblox_name));
+    out.push_str(&format!("roblox_display={}\n", settings.roblox_display));
+    out.push_str(&format!("discord_id={}\n", settings.discord_id));
 
     out.push_str("\n[updates]\n");
     out.push_str(&format!("check_updates={}\n", yes_no(settings.check_updates)));
@@ -285,6 +327,7 @@ pub fn from_ini(text: &str) -> Settings {
     let mut s = Settings::default();
     let mut start_label: Option<String> = None;
     let mut stop_label: Option<String> = None;
+    let mut old_player_name = String::new();
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with(';') || line.starts_with('#') || line.starts_with('[') {
@@ -322,7 +365,12 @@ pub fn from_ini(text: &str) -> Settings {
             "shiny_alert" => s.shiny_alert = parse_bool(value, d.shiny_alert),
             "discord_alerts" => s.discord_alerts = parse_bool(value, d.discord_alerts),
             "discord_webhook" => s.discord_webhook = value.to_string(),
-            "player_name" => s.player_name = value.to_string(),
+            // v0.5.1 had one "player_name"; it becomes both usernames.
+            "player_name" => old_player_name = value.to_string(),
+            "discord_name" => s.discord_name = value.to_string(),
+            "roblox_name" => s.roblox_name = value.to_string(),
+            "roblox_display" => s.roblox_display = value.to_string(),
+            "discord_id" => s.discord_id = value.to_string(),
             "rarity_targets" => {
                 s.rarity_targets = value
                     .split([',', ' '])
@@ -333,6 +381,15 @@ pub fn from_ini(text: &str) -> Settings {
             "overlay" => s.overlay = parse_bool(value, d.overlay),
             "check_updates" => s.check_updates = parse_bool(value, d.check_updates),
             _ => {}
+        }
+    }
+    let old_name = old_player_name.trim();
+    if !old_name.is_empty() {
+        if s.discord_name.trim().is_empty() {
+            s.discord_name = old_name.to_string();
+        }
+        if s.roblox_name.trim().is_empty() {
+            s.roblox_name = old_name.to_string();
         }
     }
     if let Some(label) = start_label.filter(|l| !l.is_empty()) {
@@ -479,7 +536,10 @@ mod tests {
         s.shiny_alert = false;
         s.discord_alerts = true;
         s.discord_webhook = "https://discord.com/api/webhooks/42/abc_DEF-123".to_string();
-        s.player_name = "Ash_01".to_string();
+        s.discord_name = "Ash_01".to_string();
+        s.roblox_name = "DoomSeemsDoomed".to_string();
+        s.roblox_display = "Doom".to_string();
+        s.discord_id = "123456789012345678".to_string();
         s.rarity_targets = vec!["rare".to_string(), "mythical".to_string()];
         s.overlay = false;
         let text = to_ini(&sanitize(s.clone()).unwrap());
@@ -495,7 +555,10 @@ mod tests {
         assert!(!back.anti_afk && back.anti_afk_minutes == 9);
         assert!(!back.shiny_alert && back.discord_alerts);
         assert_eq!(back.discord_webhook, "https://discord.com/api/webhooks/42/abc_DEF-123");
-        assert_eq!(back.player_name, "Ash_01");
+        assert_eq!(back.discord_name, "Ash_01");
+        assert_eq!(back.roblox_name, "DoomSeemsDoomed");
+        assert_eq!(back.roblox_display, "Doom");
+        assert_eq!(back.discord_id, "123456789012345678");
         assert_eq!(back.rarity_targets, vec!["rare".to_string(), "mythical".to_string()]);
         assert!(!back.overlay);
     }
@@ -515,12 +578,30 @@ mod tests {
     }
 
     #[test]
-    fn player_name_is_cleaned() {
+    fn names_are_cleaned() {
         let mut s = Settings::default();
-        s.player_name = "  Ash_01!  @@@  <b>\n ".to_string();
+        s.discord_name = "  @DoomSeemsDoomed!  <b>\n ".to_string();
+        s.roblox_name = " Doom Seems_Doomed! ".to_string();
+        s.roblox_display = "  Doom   <b>  X  ".to_string();
+        s.discord_id = " 123 456-789 abc ".to_string();
         let clean = sanitize(s).unwrap();
-        assert_eq!(clean.player_name, "Ash_01 b");
-        assert_eq!(Settings::default().player_name, "");
+        assert_eq!(clean.discord_name, "DoomSeemsDoomedb");
+        assert_eq!(clean.roblox_name, "DoomSeems_Doomed");
+        assert_eq!(clean.roblox_display, "Doom b X");
+        assert_eq!(clean.discord_id, "123456789");
+        let d = Settings::default();
+        assert!(d.discord_name.is_empty() && d.roblox_name.is_empty() && d.roblox_display.is_empty() && d.discord_id.is_empty());
+    }
+
+    #[test]
+    fn old_player_name_becomes_both_usernames() {
+        let s = from_ini("[alerts]\ndiscord_alerts=true\nplayer_name=DoomSeemsDoomed\n");
+        assert_eq!(s.discord_name, "DoomSeemsDoomed");
+        assert_eq!(s.roblox_name, "DoomSeemsDoomed");
+        // New keys win over the old one.
+        let s = from_ini("player_name=Old\nroblox_name=NewName\n");
+        assert_eq!(s.discord_name, "Old");
+        assert_eq!(s.roblox_name, "NewName");
     }
 
     #[test]

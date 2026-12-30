@@ -35,13 +35,17 @@ catch macro in one window.
   does not read game memory or the game model, so a shiny is only spotted
   when the game's own text says Shiny. This can be turned off in Settings.
 - **Discord alerts** — in Settings you can paste a Discord webhook URL, type
-  your Roblox name (optional) and turn on **Send hunt reports to Discord**.
-  A short message goes to that channel when a hunt starts and when it ends
-  (found, shiny, paused or stopped), with the targets, encounter count and
-  hunt time. When an Eleon is found, the message is a card with the Eleon's
-  sprite (the same wiki link the Hunter list uses), rarity, place, encounters,
-  time and “found by” your name. **Test webhook** sends one message right
-  away.
+  your Discord username and your Roblox username (optional; not case
+  sensitive) and turn on **Send hunt reports to Discord**. A short message
+  goes to that channel when a hunt starts and when it ends (found, shiny,
+  paused or stopped), with the targets, encounter count and hunt time. When
+  an Eleon is found, the message is a card with the Eleon's sprite (the same
+  wiki link the Hunter list uses), rarity, place, encounters, time and
+  “found by” you. Your Roblox display name is looked up on the Roblox website
+  and shown as Display[Username], for example `Doom[DoomSeemsDoomed]`. When
+  the app can find your Discord user from your username (or you add your
+  Discord user ID), the found and paused messages ping you. **Test webhook**
+  sends one message right away.
 - **Save log** — the **Save log** button above the Activity log writes the log
   to `eleon-hunter-log-*.txt` in the app data folder and shows the full path.
 - **Hunt stats and past hunts** — a small always-on-top bar over the game
@@ -258,11 +262,18 @@ The **Settings** page (in the sidebar and in the tray menu) has five cards:
   alert on shiny Eleons** (on by default), **also stop for these rarities**,
   and keep the screen awake while hunting.
 - **Discord alerts** — send hunt reports on or off, the webhook URL with
-  **Save URL** and **Test webhook**, and **Your Roblox name** with
-  **Save name** (optional; shown as “found by …” in the found card). Only
+  **Save URL** and **Test webhook**, and your names with **Save names**:
+  **Your Discord username** (pinged in the found and paused messages when the
+  app can find your Discord user), **Your Roblox username** (the app looks up
+  your display name on the Roblox website and shows you as
+  Display[Username], for example `Doom[DoomSeemsDoomed]`), and **Discord user
+  ID** (optional; only needed when the ping does not work). Names are not
+  case sensitive: `doomseemsdoomed` is the same as `DoomSeemsDoomed`. Only
   Discord webhook links (`https://discord.com/api/webhooks/…`) are saved. In
   Discord: Edit Channel, Integrations, Webhooks, New Webhook, Copy Webhook
-  URL. The name is only typed in here; the app never reads it from Roblox.
+  URL. For the ID: in Discord turn on Settings, Advanced, Developer Mode,
+  right-click your name, Copy User ID. The app never reads your names from
+  Roblox; it only looks up the public display name of the username you type.
 - **Updates** — check for updates when Eleon Hunter starts.
 
 Every change saves at once to a plain text INI file:
@@ -283,8 +294,15 @@ shiny_alert=true
 [alerts]
 discord_alerts=false
 discord_webhook=
-player_name=
+discord_name=
+roblox_name=
+roblox_display=
+discord_id=
 ```
+
+`roblox_display` is filled in by the app (the display name it looked up on
+the Roblox website). A `player_name` line from v0.5.1 is read once and used
+as both usernames.
 
 The Settings page shows this path and the file's save time at the top, and
 the Activity log shows the path and a one-line summary (start page, close to
@@ -315,19 +333,23 @@ boring on purpose:
   browser), the Hunter loading the sprite images linked in `eleons.json` from
   eleonadventure.com, the updater: it asks GitHub for the latest release of
   this repository, and only accepts a setup file whose link starts with
-  `https://github.com/doomAWL2/EleonHunter/releases/download/`, and, only when
-  you turn on Discord alerts and save a webhook URL, the hunt reports to that
-  Discord webhook (`discord.com`, `discordapp.com`, `canary.discord.com` or
-  `ptb.discord.com`). No other site gets a request. The UI font is bundled in
-  the app.
+  `https://github.com/doomAWL2/EleonHunter/releases/download/`, the Roblox
+  website (`users.roblox.com`) when you press **Save names** with a Roblox
+  username, to read its public display name, and, only when you turn on
+  Discord alerts and save a webhook URL, the hunt reports to that Discord
+  webhook (`discord.com`, `discordapp.com`, `canary.discord.com` or
+  `ptb.discord.com`) plus, when you set a Discord username, the Discord API
+  on the same host to find your Discord user id for the ping (the server's
+  public widget list, or your saved Discord user ID). No other site gets a
+  request. The UI font is bundled in the app.
 - **No files touched outside the app's own data folder and the temp folder.**
   It reads and writes `eleons.json`, `routes.json` and the saved
   `eleon-hunter-log-*.txt` logs in its data folder; the updater saves the setup
   file to `%TEMP%\EleonHunter-Setup-x64.exe` and runs it. Route recording uses
   Windows Raw Input to read WASD keys and mouse movement while you walk; it
-  only runs between **Record route** and **Stop recording**. The Roblox name
-  in the Discord card is typed in Settings; the app does not read it from
-  Roblox or game memory.
+  only runs between **Record route** and **Stop recording**. The usernames
+  in the Discord card are typed in Settings; the app does not read them from
+  Roblox or game memory. It sends no Roblox password, cookie or token.
 - **Normal input only.** It sends ordinary keyboard and mouse input
   (`SendInput`) and reads the screen pixels with GDI and Windows OCR.
 - **Narrow permissions.** The remote wiki page may call exactly one command,
@@ -376,10 +398,11 @@ cargo test --manifest-path crates/eleon-core/Cargo.toml
 
 The pure parts (name matching and shiny labels, route cleaning, walk-back
 trail, "!" marker detection, clock / countdown detection, grass detection,
-chime synthesis, saved route file, webhook URL check and message text) have
-unit tests and run on any platform. The
+chime synthesis, saved route file, webhook URL check, Display[Username]
+label, message text and the Roblox and Discord answer parsing) have unit
+tests and run on any platform. The
 Windows-only parts (screen capture, input, OCR, audio, Raw Input route
-recorder, WinHTTP webhook POST) are type-checked with
+recorder, WinHTTP webhook POST/GET) are type-checked with
 `cargo check --target x86_64-pc-windows-msvc`.
 
 ## How the macro finds things

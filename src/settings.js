@@ -21,7 +21,10 @@ export const DEFAULT_SETTINGS = {
   shinyAlert: true,
   discordAlerts: false,
   discordWebhook: "",
-  playerName: "",
+  discordName: "",
+  robloxName: "",
+  robloxDisplay: "",
+  discordId: "",
   rarityTargets: [],
   overlay: true,
 };
@@ -134,7 +137,10 @@ function normalize(raw) {
     shinyAlert: s.shinyAlert !== false,
     discordAlerts: s.discordAlerts === true,
     discordWebhook: typeof s.discordWebhook === "string" ? s.discordWebhook.trim().slice(0, 300) : "",
-    playerName: typeof s.playerName === "string" ? s.playerName.trim().slice(0, 24) : "",
+    discordName: typeof s.discordName === "string" ? s.discordName.trim().replace(/^@+/, "").slice(0, 32) : "",
+    robloxName: typeof s.robloxName === "string" ? s.robloxName.trim().slice(0, 20) : "",
+    robloxDisplay: typeof s.robloxDisplay === "string" ? s.robloxDisplay.trim().slice(0, 32) : "",
+    discordId: typeof s.discordId === "string" ? s.discordId.trim().slice(0, 20) : "",
     rarityTargets: Array.isArray(s.rarityTargets)
       ? [...new Set(s.rarityTargets.map((r) => String(r).toLowerCase()).filter((r) => RARITY_TARGETS.some((x) => x.id === r)))]
       : [],
@@ -172,6 +178,8 @@ export function createSettingsPage({ container, onChange }) {
   let noteTimer = null;
   // Result line under the Discord webhook field: { text, bad } or null.
   let webhookNote = null;
+  // Result line under the usernames: { text, bad } or null.
+  let namesNote = null;
   // Where the backend keeps settings.ini: { path, exists, problem }.
   let info = null;
   // Saves run one at a time and always send the newest picked state, so two
@@ -607,7 +615,7 @@ export function createSettingsPage({ container, onChange }) {
 
     const alerts = card(
       "Discord alerts",
-      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found (with the Eleon's sprite from the wiki and your name), paused, or stopped, with the number of encounters and the hunt time. Nothing is sent while the switch is off or no URL is saved."
+      "Send a message to a Discord channel when a hunt starts and when it ends: target or shiny found (a card with the Eleon's sprite from the wiki and “found by” you), paused, or stopped, with the number of encounters and the hunt time. With your usernames set, the found card shows you as Display[Username] (for example Doom[DoomSeemsDoomed]) and pings your Discord user when the app can find it. Nothing is sent while the switch is off or no URL is saved."
     );
     alerts.append(
       toggleRow(
@@ -673,37 +681,95 @@ export function createSettingsPage({ container, onChange }) {
       hookWrap.append(el("div", "webhook-note" + (webhookNote.bad ? " error" : ""), webhookNote.text));
     }
     hookRow.control.append(hookWrap);
-    const nameRow = row(
-      "Your Roblox name (optional)",
-      "Shown in Discord when an Eleon is found, for example “Found by Name”. Letters, numbers, spaces, - and _; up to 24 characters. Nothing is looked up or read from Roblox."
+    const discordRow = row(
+      "Your Discord username (optional)",
+      "Used to ping you in the found and paused messages when you are in the server. Not case sensitive: DoomSeemsDoomed and doomseemsdoomed are the same."
     );
-    const nameWrap = el("div", "webhook-wrap");
-    const nameInput = el("input", "url-input");
-    nameInput.type = "text";
-    nameInput.placeholder = "Roblox name";
-    nameInput.maxLength = 24;
-    nameInput.value = current.playerName || "";
-    nameInput.spellcheck = false;
-    nameInput.autocomplete = "off";
-    nameInput.setAttribute("aria-label", "Your Roblox name");
-    nameInput.dataset.setting = "playerName";
-    const nameButtons = el("div", "webhook-buttons");
-    const saveName = el("button", "mini-btn ok", "Save name");
-    saveName.type = "button";
-    saveName.dataset.setting = "playerNameSave";
-    saveName.addEventListener("click", () => {
-      const value = nameInput.value.trim();
-      if (value === (current.playerName || "")) {
-        flashNote("Roblox name is unchanged.");
-        return;
+    const discordWrap = el("div", "webhook-wrap");
+    const discordInput = el("input", "url-input");
+    discordInput.type = "text";
+    discordInput.placeholder = "DoomSeemsDoomed";
+    discordInput.maxLength = 32;
+    discordInput.value = current.discordName || "";
+    discordInput.spellcheck = false;
+    discordInput.autocomplete = "off";
+    discordInput.setAttribute("aria-label", "Your Discord username");
+    discordInput.dataset.setting = "discordName";
+    discordWrap.append(discordInput);
+    discordRow.control.append(discordWrap);
+
+    const robloxRow = row(
+      "Your Roblox username (optional)",
+      "The app looks up your display name on the Roblox website and shows you as Display[Username], for example Doom[DoomSeemsDoomed]. Not case sensitive: doomseemsdoomed works too."
+    );
+    const robloxWrap = el("div", "webhook-wrap");
+    const robloxInput = el("input", "url-input");
+    robloxInput.type = "text";
+    robloxInput.placeholder = "DoomSeemsDoomed";
+    robloxInput.maxLength = 20;
+    robloxInput.value = current.robloxName || "";
+    robloxInput.spellcheck = false;
+    robloxInput.autocomplete = "off";
+    robloxInput.setAttribute("aria-label", "Your Roblox username");
+    robloxInput.dataset.setting = "robloxName";
+    robloxWrap.append(robloxInput);
+    robloxRow.control.append(robloxWrap);
+
+    const idRow = row(
+      "Discord user ID (optional)",
+      "Only needed if the ping does not work. In Discord: Settings, Advanced, turn on Developer Mode, then right-click your name and press Copy User ID."
+    );
+    const idWrap = el("div", "webhook-wrap");
+    const idInput = el("input", "url-input");
+    idInput.type = "text";
+    idInput.inputMode = "numeric";
+    idInput.placeholder = "123456789012345678";
+    idInput.maxLength = 20;
+    idInput.value = current.discordId || "";
+    idInput.spellcheck = false;
+    idInput.autocomplete = "off";
+    idInput.setAttribute("aria-label", "Discord user ID");
+    idInput.dataset.setting = "discordId";
+    const idButtons = el("div", "webhook-buttons");
+    const saveNames = el("button", "mini-btn ok", "Save names");
+    saveNames.type = "button";
+    saveNames.dataset.setting = "namesSave";
+    saveNames.addEventListener("click", async () => {
+      namesNote = { text: "Saving…", bad: false };
+      render();
+      try {
+        const res = await Promise.resolve(
+          api.saveNames ? api.saveNames(discordInput.value, robloxInput.value, idInput.value) : null
+        );
+        try {
+          current = normalize(await api.getSettings());
+          confirmed = current;
+          wanted = null;
+        } catch (err) {
+          /* keep the page as it is; the result line below tells what was saved */
+        }
+        if (res && typeof res === "object") {
+          const parts = [];
+          parts.push(res.label ? `Saved. You show as ${res.label} in Discord messages.` : "Saved. No usernames set.");
+          if (res.problem) parts.push(res.problem);
+          if (res.pingNote) parts.push(res.pingNote);
+          namesNote = { text: parts.join(" "), bad: !!res.problem || (!!res.discordName && !res.ping) };
+        } else {
+          namesNote = { text: "Saved.", bad: false };
+        }
+        if (typeof onChange === "function") onChange(current);
+      } catch (err) {
+        namesNote = { text: err && err.message ? err.message : String(err), bad: true };
       }
-      webhookNote = null;
-      patch({ playerName: value });
+      render();
     });
-    nameButtons.append(saveName);
-    nameWrap.append(nameInput, nameButtons);
-    nameRow.control.append(nameWrap);
-    alerts.append(hookRow.node, nameRow.node);
+    idButtons.append(saveNames);
+    idWrap.append(idInput, idButtons);
+    if (namesNote && namesNote.text) {
+      idWrap.append(el("div", "webhook-note" + (namesNote.bad ? " error" : ""), namesNote.text));
+    }
+    idRow.control.append(idWrap);
+    alerts.append(hookRow.node, discordRow.node, robloxRow.node, idRow.node);
     grid.append(alerts);
 
     const updates = card("Updates", "");
@@ -734,6 +800,7 @@ export function createSettingsPage({ container, onChange }) {
       confirmed = current;
       wanted = null;
       webhookNote = null;
+      namesNote = null;
       info = details && typeof details === "object" ? details : null;
       saveError = info && info.problem ? info.problem : "";
     } catch (err) {
