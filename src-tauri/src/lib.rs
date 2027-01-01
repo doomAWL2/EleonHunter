@@ -34,6 +34,9 @@ const SIDEBAR_WIDTH: f64 = 248.0;
 const WIKI_URL: &str = "https://eleonadventure.com/";
 const WIKI_SCRIPT: &str = include_str!("wiki.js");
 const DEFAULT_CATALOG: &str = include_str!("../data/eleons.json");
+/// Sprites that ship inside the app, for Eleons with no wiki image yet.
+const BUNDLED_SPRITES: &[(&str, &[u8])] =
+    &[("bundled/popver.png", include_bytes!("../data/sprites/popver.png"))];
 pub(crate) const APP_WEBVIEW: &str = "app";
 const WIKI_WEBVIEW: &str = "wiki";
 const MAIN_WINDOW: &str = "main";
@@ -486,6 +489,12 @@ fn sprite_data_url(dir: &Path, sprite: &str) -> String {
     }
     if sprite.starts_with("data:image/") {
         return sprite.to_string();
+    }
+    if let Some((_, bytes)) = BUNDLED_SPRITES.iter().find(|(name, _)| *name == sprite) {
+        return format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
     }
     // Web links are handed to the webview as they are (the site's sprite
     // images live on eleonadventure.com). Anything else is a local file.

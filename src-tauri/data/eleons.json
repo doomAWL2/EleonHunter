@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "note": "All Eleons that can be caught in the wild in Eleons, taken from their pages on eleonadventure.com. Eleons that cannot be caught (evolutions only, starters, event eggs, not in the game yet) are left out. Sprites are loaded live from eleonadventure.com. Edit this file freely; see data/README.md.",
+  "version": 3,
+  "note": "All Eleons that can be caught in the wild in Eleons, taken from their pages on eleonadventure.com. Eleons that cannot be caught (evolutions only, starters, event eggs, not in the game yet) are left out. Sprites are loaded live from eleonadventure.com, except Popver's bundled sprite (the wiki has no image for it yet). Edit this file freely; see data/README.md.",
   "source": "https://eleonadventure.com/pedia",
   "eleons": [
     { "name": "Strigump", "number": 10, "types": ["flora", "soul"], "rarity": "Rare", "catchable": true, "location": "Lush Longtrail (about 2%), Hidden Grove (1.5% by day, 3% at night)", "sprite": "https://eleonadventure.com/images/eleons/strigump.webp" },
@@ -53,6 +53,7 @@
     { "name": "Victrious", "number": 136, "types": ["flora"], "rarity": "Legendary", "catchable": true, "location": "Hollow Overgrown (Legendary boss, then 0.1% in the grass)", "sprite": "https://eleonadventure.com/images/eleons/victrious.webp" },
     { "name": "Serrukey", "number": 137, "types": ["metal", "martial"], "rarity": "Mythical", "catchable": true, "location": "Bloombright Ruins (Mythical, met at Lv. 16)", "sprite": "https://eleonadventure.com/images/eleons/serrukey.webp" },
     { "name": "Puppetear", "number": 138, "types": ["dark"], "rarity": "Mythical", "catchable": true, "location": "Hollow Overgrown (secret quest, then under 0.1% in the grass)", "sprite": "https://eleonadventure.com/images/eleons/puppetear.webp" },
-    { "name": "Swordvereign", "number": 140, "types": ["earth", "metal"], "rarity": "Legendary", "catchable": true, "location": "Bloombright Ruins (Legendary)", "sprite": "https://eleonadventure.com/images/eleons/swordvereign.webp" }
+    { "name": "Swordvereign", "number": 140, "types": ["earth", "metal"], "rarity": "Legendary", "catchable": true, "location": "Bloombright Ruins (Legendary)", "sprite": "https://eleonadventure.com/images/eleons/swordvereign.webp" },
+    { "name": "Popver", "types": ["electric"], "rarity": "Limited", "catchable": true, "location": "Lush Longtrail (anywhere; Epic, New Year's event, limited time)", "sprite": "bundled/popver.png" }
   ]
 }

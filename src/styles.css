@@ -709,6 +709,16 @@ button.card:active {
   background: linear-gradient(90deg, #ec4899, #8b5cf6);
   color: #ffffff;
 }
+.rarity-pill.epic {
+  border-color: transparent;
+  background: linear-gradient(135deg, #7c3aed, #5b21b6);
+  color: #ffffff;
+}
+.rarity-pill.limited {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
 .rarity-pill.legendary {
   border-color: rgba(245, 158, 11, 0.5);
   background: rgba(245, 158, 11, 0.16);

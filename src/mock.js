@@ -2,8 +2,11 @@
 // (Vite preview). It simulates a short hunt so the whole interface can be tried without Windows.
 
 // The same catalog the app bundles (all catchable Eleons). Sprites are loaded
-// live from the wiki's image folder.
+// live from the wiki's image folder, except bundled ones that ship with the app.
 import bundledCatalog from "../src-tauri/data/eleons.json";
+import popverSprite from "../src-tauri/data/sprites/popver.png";
+
+const BUNDLED_SPRITES = { "bundled/popver.png": popverSprite };
 
 const SAMPLE_ELEONS = bundledCatalog.eleons;
 const SAMPLE_SOURCE = bundledCatalog.source;
@@ -162,7 +165,7 @@ export function createMock() {
     isTauri: false,
     async getCatalog() {
       return {
-        eleons: SAMPLE_ELEONS.map((e) => ({ ...e, types: [...e.types] })),
+        eleons: SAMPLE_ELEONS.map((e) => ({ ...e, types: [...e.types], sprite: BUNDLED_SPRITES[e.sprite] || e.sprite })),
         source: SAMPLE_SOURCE,
         note: SAMPLE_NOTE,
       };
@@ -358,7 +361,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.5";
+      return "0.5.6";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -366,14 +369,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.5",
-          latest: "0.5.6",
-          url: "https://example.com/releases/download/v0.5.6/EleonHunter-Setup-x64.exe",
+          current: "0.5.6",
+          latest: "0.5.7",
+          url: "https://example.com/releases/download/v0.5.7/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.5", latest: "0.5.5", url: null, size: 0, notes: null };
+      return { available: false, current: "0.5.6", latest: "0.5.6", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {

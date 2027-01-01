@@ -17,11 +17,12 @@ catch macro in one window.
   Eleon page that shows where it can be found in the wild, a
   **Hunt with Eleon Hunter** button appears. Press it and the Hunter page opens
   with that Eleon already selected.
-- **Hunter** — shows all 51 Eleons that can be caught in the wild at once,
-  sorted by rarity (Common, Rare, Legendary, Mythical) and then by name A to Z.
-  Pick up to **2 type** chips at a time (Eleons with either type), click rarity
-  chips on or off (Common, Rare, Legendary, Mythical, or **All rarities** to
-  turn them all on or off), search by name, and let the macro do the walking.
+- **Hunter** — shows all 52 Eleons that can be caught in the wild at once,
+  sorted by rarity (Common, Rare, Legendary, Mythical, Epic, Limited) and then
+  by name A to Z. Pick up to **2 type** chips at a time (Eleons with either
+  type), click rarity chips on or off (Common, Rare, Legendary, Mythical, Epic,
+  Limited, or **All rarities** to turn them all on or off), search by name, and
+  let the macro do the walking.
   **Pick up to 4 Eleons at once** as targets: click a card to add it, click it
   again (or press × in the Targets list) to take it out. The hunt stops for
   any of them.
@@ -97,7 +98,7 @@ catch macro in one window.
   volume, walk-back on/off and minutes, keep the screen awake while hunting,
   pause when not sure what it found, anti-AFK Jump on/off and minutes, **stop
   and alert on shiny Eleons** (on by default), **also stop for these rarities**
-  (Common, Rare, Legendary, Mythical), Discord alerts (on/off and webhook
+  (Common, Rare, Legendary, Mythical, Epic, Limited), Discord alerts (on/off and webhook
   URL), the stats overlay on/off, and the update check on start. Every change
   saves by itself.
   The page reads the settings file again every time it opens, shows
@@ -239,7 +240,7 @@ The Hunter's search list is `eleons.json` in the app data folder
 folder** button. The format and an example are in
 [data/README.md](data/README.md).
 
-The bundled list has **all 51 Eleons that can be caught in the wild**, taken
+The bundled list has **all 52 Eleons that can be caught in the wild**, taken
 from their pedia pages on eleonadventure.com (the same Eleons the site's
 "Lives in" filter shows for an area): name, pedia number, types, rarity,
 where it spawns, and a sprite link. Eleons that cannot be caught in the grass
@@ -247,13 +248,19 @@ where it spawns, and a sprite link. Eleons that cannot be caught in the grass
 are not in the list. When a newer app version ships a newer list, the app
 backs up the local file to `eleons.backup.json` and writes the new one once.
 
+The limited New Year's event Eleon **Popver** (Epic rarity in the game,
+Electric type, anywhere in Lush Longtrail) is in the list under the new
+**Limited** rarity. The new **Epic** rarity tier is there too, empty for now,
+for when more Epic Eleons are added.
+
 - The **Wiki** tab is the live site, shown in the app window. The Hunt button
   is added to the page inside the app; nothing is copied from the page except
   the name, type, rarity, location and sprite link of the Eleon you press it on.
-- **Sprites are not bundled.** Each entry links to the image on the site, for
-  example `https://eleonadventure.com/images/eleons/puppetear.webp`, and the
-  app loads it live, the same way a browser does. If a link does not load, the
-  card shows a letter tile.
+- **Sprites load from the site.** Each entry links to the image on the site,
+  for example `https://eleonadventure.com/images/eleons/puppetear.webp`, and
+  the app loads it live, the same way a browser does. If a link does not load,
+  the card shows a letter tile. Popver's sprite ships inside the app
+  (`bundled/popver.png`) because the wiki has no image for it yet.
 - Add or remove entries in the same format (see [data/README.md](data/README.md)).
 - The Wiki's Hunt button works for **any** Eleon page that shows where it can
   be found in the wild, even if it is not in your `eleons.json`.

@@ -167,6 +167,8 @@ fn rarity_color(rarity: &str, shiny: bool) -> u32 {
         "rare" => 0x60a5fa,
         "legendary" => 0xfbbf24,
         "mythical" => 0xe879f9,
+        "epic" => 0x7c3aed,
+        "limited" => 0xf43f5e,
         _ => 0x38bdf8,
     }
 }

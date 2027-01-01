@@ -239,7 +239,11 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
     let mut rarities: Vec<String> = Vec::new();
     for raw in &settings.rarity_targets {
         let id = raw.trim().to_ascii_lowercase();
-        if matches!(id.as_str(), "common" | "rare" | "legendary" | "mythical") && !rarities.contains(&id) {
+        if matches!(
+            id.as_str(),
+            "common" | "rare" | "legendary" | "mythical" | "epic" | "limited"
+        ) && !rarities.contains(&id)
+        {
             rarities.push(id);
         }
     }

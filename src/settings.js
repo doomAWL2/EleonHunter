@@ -35,6 +35,8 @@ const RARITY_TARGETS = [
   { id: "rare", label: "Rare", color: "#60a5fa" },
   { id: "legendary", label: "Legendary", color: "#fbbf24" },
   { id: "mythical", label: "Mythical", color: "#e879f9" },
+  { id: "epic", label: "Epic", color: "#8b5cf6" },
+  { id: "limited", label: "Limited", color: "#f43f5e" },
 ];
 
 // Windows virtual-key codes that cannot be used as a hunt key: mouse buttons,

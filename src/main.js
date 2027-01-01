@@ -57,15 +57,17 @@ const RARITIES = [
   { id: "rare", label: "Rare", color: "#60a5fa" },
   { id: "legendary", label: "Legendary", color: "#fbbf24" },
   { id: "mythical", label: "Mythical", color: "#e879f9" },
+  { id: "epic", label: "Epic", color: "#8b5cf6" },
+  { id: "limited", label: "Limited", color: "#f43f5e" },
 ];
-const RARITY_RANK = { common: 0, rare: 1, legendary: 2, mythical: 3 };
+const RARITY_RANK = { common: 0, rare: 1, legendary: 2, mythical: 3, epic: 4, limited: 5 };
 
 // Default order of the Hunter list: rarity first (Common, Rare, Legendary,
-// Mythical), then by name A to Z.
+// Mythical, Epic, Limited), then by name A to Z.
 function sortEleons(list) {
   return [...list].sort((a, b) => {
-    const ra = RARITY_RANK[String(a.rarity || "").toLowerCase()] ?? 4;
-    const rb = RARITY_RANK[String(b.rarity || "").toLowerCase()] ?? 4;
+    const ra = RARITY_RANK[String(a.rarity || "").toLowerCase()] ?? 6;
+    const rb = RARITY_RANK[String(b.rarity || "").toLowerCase()] ?? 6;
     if (ra !== rb) return ra - rb;
     return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   });
@@ -1119,17 +1121,21 @@ function renderFilterChips() {
 // ---------------------------------------------------------------------------
 function rarityPill(rarity) {
   const r = String(rarity || "").toLowerCase();
-  const kind = /mythic/.test(r)
-    ? "mythical"
-    : /legend/.test(r)
-      ? "legendary"
-      : /starter/.test(r)
-        ? "starter"
-        : /rare/.test(r)
-          ? "rare"
-          : /common/.test(r)
-            ? "common"
-            : "neutral";
+  const kind = /limited/.test(r)
+    ? "limited"
+    : /epic/.test(r)
+      ? "epic"
+      : /mythic/.test(r)
+        ? "mythical"
+        : /legend/.test(r)
+          ? "legendary"
+          : /starter/.test(r)
+            ? "starter"
+            : /rare/.test(r)
+              ? "rare"
+              : /common/.test(r)
+                ? "common"
+                : "neutral";
   return el("span", `rarity-pill ${kind}`, rarity);
 }
 
