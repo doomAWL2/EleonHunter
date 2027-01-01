@@ -14,7 +14,6 @@ const SAMPLE_NOTE = "Preview catalog. In the desktop app this list comes from yo
 
 const SETTINGS_KEY = "eleonHunterSettings";
 const HUNTS_KEY = "eleonHunterHunts";
-const ROUTES_KEY = "eleonHunterRoutes";
 const WEBHOOK_RE = /^https:\/\/(discord|discordapp|canary\.discord|ptb\.discord)\.com\/api\/webhooks\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/;
 const DEFAULT_SETTINGS = {
   startKey: { code: 117, label: "F6" },
@@ -25,9 +24,8 @@ const DEFAULT_SETTINGS = {
   checkUpdates: true,
   chime: true,
   chimeVolume: 70,
-  walkBack: true,
-  walkBackMinutes: 5,
   keepAwake: true,
+  focusGuard: true,
   pauseUnclear: true,
   antiAfk: true,
   antiAfkMinutes: 5,
@@ -61,6 +59,7 @@ export function createMock() {
     target: null,
     targets: [],
     status: "Ready",
+    phase: "",
     encounters: 0,
     found: false,
     paused: false,
@@ -70,50 +69,6 @@ export function createMock() {
   let fullscreen = false;
   let settings = loadMockSettings();
   let hunts = loadMockHunts();
-  let routes = loadMockRoutes();
-  let pendingRoute = null;
-  let recording = null;
-  let newRouteArmed = false;
-
-  function loadMockRoutes() {
-    try {
-      const raw = JSON.parse(window.localStorage.getItem(ROUTES_KEY) || "null");
-      if (raw && typeof raw === "object" && Array.isArray(raw.routes)) {
-        return { mode: raw.mode === "route" ? "route" : "grass", selected: String(raw.selected || ""), routes: raw.routes };
-      }
-    } catch (err) {
-      /* ignore */
-    }
-    // One sample route so the Saved route mode can be tried in the preview.
-    const sample = [
-      { seconds: 0.6, keys: "w", turn: 0 },
-      { seconds: 0.3, keys: "", turn: 160 },
-      { seconds: 0.6, keys: "w", turn: 0 },
-      { seconds: 0.3, keys: "", turn: 160 },
-      { seconds: 0.6, keys: "w", turn: 0 },
-      { seconds: 0.4, keys: "", turn: -320 },
-    ];
-    const seconds = sample.reduce((sum, s) => sum + s.seconds, 0);
-    return {
-      mode: "grass",
-      selected: "Flower patch loop",
-      routes: [{ name: "Flower patch loop", created: Date.now() - 3600000, seconds: Math.round(seconds * 10) / 10, steps: sample }],
-    };
-  }
-  function saveMockRoutes() {
-    try {
-      window.localStorage.setItem(ROUTES_KEY, JSON.stringify(routes));
-    } catch (err) {
-      /* ignore */
-    }
-  }
-  function routesView() {
-    return {
-      mode: routes.mode === "route" ? "route" : "grass",
-      selected: routes.selected || "",
-      routes: routes.routes.map((r) => ({ name: r.name, created: r.created, seconds: r.seconds, steps: r.steps.length })),
-    };
-  }
 
   function loadMockHunts() {
     try {
@@ -186,6 +141,7 @@ export function createMock() {
       state.status = list.length ? `Ready to hunt ${list.join(", ")}` : "Ready";
       state.found = false;
       state.paused = false;
+      state.phase = "";
       emitState();
     },
     async getHunts() {
@@ -210,31 +166,41 @@ export function createMock() {
         target: name,
         targets: list,
         status: "Hunting...",
+        phase: "",
         encounters: 0,
         found: false,
         paused: false,
         startedAt,
       });
       emitState();
-      if (routes.mode === "route" && routes.selected) {
-        log(`Hunting: ${list.join(", ")}. Repeating the saved route "${routes.selected}" in a loop (preview).`);
-      } else {
-        log(`Hunting: ${list.join(", ")}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
-      }
+      log(`Hunting: ${list.join(", ")}. Stand in the grass, click back into Roblox, then press ${settings.startKey.label} (${settings.stopKey.label} stops).`);
+      const setPhase = (phase) => {
+        state.phase = phase;
+        state.status = phase ? `Hunting — ${phase}` : "Hunting...";
+        emitState();
+      };
       const script = [
+        [400, () => setPhase("Looking around")],
         [
           900,
           () => {
+            setPhase("In battle");
             state.encounters = 1;
             emitState();
             log("Battle found. Encounter #1");
             later(260, () => log("Read 'vinuki' (match 22%)"));
           },
         ],
-        [2200, () => log("Left the battle. Walking off the cooldown.")],
+        [2200, () => {
+          setPhase("After battle");
+          log("Left the battle. Looking for the next clock or !.");
+        }],
+        [2600, () => setPhase("Waiting for the !")],
+        [3250, () => log("The clock marker turned into a !. Walking over it.")],
         [
           3300,
           () => {
+            setPhase("In battle");
             state.encounters = 2;
             emitState();
             log("Battle found. Encounter #2");
@@ -244,6 +210,7 @@ export function createMock() {
         [
           4700,
           () => {
+            setPhase("In battle");
             state.encounters = 3;
             emitState();
             log("Battle found. Encounter #3");
@@ -254,7 +221,7 @@ export function createMock() {
           5450,
           () => {
             log(`FOUND ${String(name).toUpperCase()}! Catch it yourself.`);
-            Object.assign(state, { running: false, found: true, status: `Found ${name}! Stopped.` });
+            Object.assign(state, { running: false, found: true, phase: "", status: `Found ${name}! Stopped.` });
             hunts.unshift({
               targets: list,
               startedAt,
@@ -282,7 +249,7 @@ export function createMock() {
       clearTimers();
       if (!state.running) return;
       log("Stopped.");
-      Object.assign(state, { running: false, status: "Stopped" });
+      Object.assign(state, { running: false, paused: false, phase: "", status: "Stopped" });
       hunts.unshift({
         targets: state.targets,
         startedAt: state.startedAt || Date.now(),
@@ -361,7 +328,7 @@ export function createMock() {
       return JSON.parse(JSON.stringify(settings));
     },
     async getVersion() {
-      return "0.5.6";
+      return "0.6.0";
     },
     async checkUpdate() {
       // In a browser tab, add "#update-demo" to the address to try the update
@@ -369,14 +336,14 @@ export function createMock() {
       if (/update-demo/.test(window.location.hash)) {
         return {
           available: true,
-          current: "0.5.6",
-          latest: "0.5.7",
-          url: "https://example.com/releases/download/v0.5.7/EleonHunter-Setup-x64.exe",
+          current: "0.6.0",
+          latest: "0.6.1",
+          url: "https://example.com/releases/download/v0.6.1/EleonHunter-Setup-x64.exe",
           size: 2100000,
           notes: "Preview of the update dialog.\nIn the desktop app the real setup file is downloaded here.",
         };
       }
-      return { available: false, current: "0.5.6", latest: "0.5.6", url: null, size: 0, notes: null };
+      return { available: false, current: "0.6.0", latest: "0.6.0", url: null, size: 0, notes: null };
     },
     async installUpdate() {
       if (!/update-demo/.test(window.location.hash)) {
@@ -398,115 +365,6 @@ export function createMock() {
           message: "Preview only: in the desktop app the setup runs silently and Eleon Hunter opens again as the new version.",
         })
       );
-    },
-    async getRoutes() {
-      return routesView();
-    },
-    async startRecording() {
-      if (state.running) throw new Error("Stop the hunt before you record a route.");
-      if (recording) throw new Error("Already recording a route.");
-      recording = { startedAt: Date.now() };
-      pendingRoute = null;
-      emit("recording-changed", { recording: true, seconds: 0, steps: 0 });
-      return null;
-    },
-    async getRecording() {
-      if (!recording) return { recording: false, seconds: 0, steps: 0 };
-      const seconds = (Date.now() - recording.startedAt) / 1000;
-      return { recording: true, seconds, steps: Math.floor(seconds * 2) };
-    },
-    async stopRecording() {
-      if (!recording) throw new Error("Nothing was recorded yet.");
-      const seconds = (Date.now() - recording.startedAt) / 1000;
-      recording = null;
-      emit("recording-changed", { recording: false, seconds: 0, steps: 0 });
-      if (seconds < 0.6) {
-        throw new Error(
-          `Nothing was recorded. Press ${settings.startKey.label} to record, walk in Roblox (hold the right mouse button to turn the camera), then press ${settings.stopKey.label} to stop.`
-        );
-      }
-      // Preview: turn the recorded time into a short make-believe route.
-      const walk = Math.min(3, Math.max(0.3, seconds / 3));
-      const steps = [
-        { seconds: walk, keys: "w", turn: 0 },
-        { seconds: 0.4, keys: "", turn: 140 },
-        { seconds: walk, keys: "w", turn: 0 },
-      ];
-      const total = steps.reduce((sum, s) => sum + s.seconds, 0);
-      pendingRoute = { seconds: Math.round(total * 10) / 10, steps: steps.length, list: steps };
-      const info = { seconds: pendingRoute.seconds, steps: pendingRoute.steps };
-      emit("route-pending", info);
-      return info;
-    },
-    async newRoute(armed) {
-      if (armed) {
-        if (state.running) throw new Error("Stop the hunt before you record a route.");
-        if (recording) throw new Error("Already recording a route.");
-        if (pendingRoute) throw new Error("Save or discard the recorded route first.");
-      } else if (recording) {
-        recording = null;
-        emit("recording-changed", { recording: false, seconds: 0, steps: 0 });
-      }
-      newRouteArmed = !!armed;
-      return null;
-    },
-    async saveRecording(name) {
-      if (!pendingRoute) throw new Error("Record a route first, then save it.");
-      const clean = String(name || "")
-        .replace(/[^A-Za-z0-9 _-]/g, "")
-        .trim()
-        .slice(0, 32);
-      if (!clean) {
-        throw new Error("Give the route a name first (letters, numbers, spaces, - and _; up to 32 characters).");
-      }
-      routes.routes = routes.routes.filter((r) => r.name.toLowerCase() !== clean.toLowerCase());
-      routes.routes.unshift({ name: clean, created: Date.now(), seconds: pendingRoute.seconds, steps: pendingRoute.list });
-      routes.routes = routes.routes.slice(0, 30);
-      routes.selected = clean;
-      routes.mode = "route";
-      pendingRoute = null;
-      newRouteArmed = false;
-      saveMockRoutes();
-      const out = routesView();
-      emit("routes-changed", out);
-      return out;
-    },
-    async cancelRecording() {
-      recording = null;
-      pendingRoute = null;
-      newRouteArmed = false;
-      emit("recording-changed", { recording: false, seconds: 0, steps: 0 });
-    },
-    async deleteRoute(name) {
-      const wanted = String(name || "").trim().toLowerCase();
-      routes.routes = routes.routes.filter((r) => r.name.toLowerCase() !== wanted);
-      if (!routes.routes.some((r) => r.name === routes.selected)) {
-        routes.selected = routes.routes.length ? routes.routes[0].name : "";
-      }
-      if (!routes.selected) routes.mode = "grass";
-      saveMockRoutes();
-      const out = routesView();
-      emit("routes-changed", out);
-      return out;
-    },
-    async selectRoute(mode, name) {
-      const wanted = String(name || "").trim().toLowerCase();
-      if (wanted) {
-        const hit = routes.routes.find((r) => r.name.toLowerCase() === wanted);
-        if (!hit) throw new Error("That saved route is not in the list.");
-        routes.selected = hit.name;
-      }
-      if (mode === "route") {
-        if (!routes.selected) throw new Error("Record a route first, then pick Saved route.");
-        routes.mode = "route";
-      } else {
-        routes.mode = "grass";
-      }
-      newRouteArmed = false;
-      saveMockRoutes();
-      const out = routesView();
-      emit("routes-changed", out);
-      return out;
     },
     async saveLog() {
       return "eleon-hunter-log-preview.txt (browser preview: nothing was written to disk)";
@@ -579,17 +437,10 @@ export function createMock() {
 
   window.addEventListener("keydown", (e) => {
     const code = Number(e.keyCode || 0);
-    const recordMode = newRouteArmed || !routes.selected;
     if (code === Number(settings.startKey.code)) {
       e.preventDefault();
       if (view !== "hunter") {
-        log(
-          recordMode
-            ? `${settings.startKey.label} records a route on the Hunter page. Open Hunter first.`
-            : `${settings.startKey.label} works on the Hunter page. Pick an Eleon there first.`
-        );
-      } else if (recordMode) {
-        if (!state.running) mock.startRecording().catch((err) => log(err.message || String(err)));
+        log(`${settings.startKey.label} works on the Hunter page. Pick an Eleon there first.`);
       } else if (!state.armed || !state.targets.length) {
         log(`Select a catchable Eleon first, then press ${settings.startKey.label}.`);
       } else if (!state.running) {
@@ -597,11 +448,7 @@ export function createMock() {
       }
     } else if (code === Number(settings.stopKey.code)) {
       e.preventDefault();
-      if (recording) {
-        mock.stopRecording().catch((err) => log(err.message || String(err)));
-      } else if (!recordMode) {
-        mock.stopHunt();
-      }
+      mock.stopHunt();
     }
   });
   document.addEventListener("fullscreenchange", () => {

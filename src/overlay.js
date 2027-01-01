@@ -22,6 +22,7 @@ const els = {
   enc: document.getElementById("ovEnc"),
   rate: document.getElementById("ovRate"),
   state: document.getElementById("ovState"),
+  phase: document.getElementById("ovPhase"),
   targets: document.getElementById("ovTargets"),
 };
 
@@ -70,6 +71,7 @@ function render() {
   els.bar.className = `ov ${mode}`;
   els.state.className = `state ${mode}`;
   els.state.textContent = label;
+  if (els.phase) els.phase.textContent = hunt.running && hunt.phase ? String(hunt.phase) : "";
 
   const names = targetList();
   els.targets.replaceChildren();
@@ -98,6 +100,7 @@ async function init() {
       running: true,
       paused: false,
       found: false,
+      phase: "Waiting for the !",
       targets: ["Strigump", "Dollop"],
       encounters: 23,
       startedAt: Date.now() - 754000,

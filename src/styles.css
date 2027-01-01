@@ -949,19 +949,6 @@ button.card:active {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
-/* Record / Stop recording are longer words: give each one a full row so they
-   never spill out of the control panel. */
-.controls.record-mode {
-  grid-template-columns: minmax(0, 1fr);
-}
-.controls.record-mode .btn {
-  justify-content: flex-start;
-  padding: 0 14px;
-}
-.controls.record-mode .btn kbd {
-  margin-left: auto;
-}
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1939,54 +1926,8 @@ body[data-view="wiki"] .wiki-tools {
 }
 
 /* ------------------------------------------------------------------ */
-/* Saved routes (Hunter panel) and Discord webhook settings            */
+/* Discord webhook settings                                            */
 /* ------------------------------------------------------------------ */
-.route-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 11px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: rgba(7, 11, 22, 0.4);
-}
-.route-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-.route-head .panel-title {
-  white-space: nowrap;
-  flex: none;
-}
-.route-state {
-  min-width: 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: right;
-}
-.route-seg {
-  width: 100%;
-}
-.route-seg .seg {
-  flex: 1;
-}
-.route-seg.disabled {
-  opacity: 0.55;
-}
-.route-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.route-select,
-.route-name,
 .url-input {
   flex: 1;
   min-width: 0;
@@ -1998,34 +1939,6 @@ body[data-view="wiki"] .wiki-tools {
   color: var(--text);
   font: inherit;
   font-size: 12px;
-}
-.route-select:disabled,
-.route-name:disabled {
-  opacity: 0.55;
-}
-.route-name {
-  height: 32px;
-}
-.route-hint {
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.route-hint.error {
-  color: #fca5a5;
-}
-.route-box .mini-btn {
-  height: 30px;
-  padding: 0 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.route-record {
-  flex: 1;
-  border-color: rgba(56, 189, 248, 0.5);
-  background: rgba(56, 189, 248, 0.14);
-  color: #bae6fd;
 }
 .log-head {
   display: flex;

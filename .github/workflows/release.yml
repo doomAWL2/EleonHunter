@@ -55,7 +55,7 @@ jobs:
             "" \
             "The program is a macro, not an exploit: it sends normal keyboard and mouse input and reads the screen with the Windows OCR. It does not inject code into Roblox, hook any program, read game memory or run scripts." \
             "It uses the network only for the wiki and sprites (eleonadventure.com), the update check (GitHub), the Roblox display name lookup (users.roblox.com) and, when you turn on Discord alerts, your Discord webhook (and the server's public member list to find your Discord user for the ping)." \
-            "Its files (eleons.json, routes.json, settings.ini and saved logs) stay in %APPDATA%\\com.eleonhunter.app." \
+            "Its files (eleons.json, settings.ini and saved logs) stay in %APPDATA%\\com.eleonhunter.app." \
             "" \
             "Free software under the GNU AGPL v3.0 or later. Source: https://github.com/doomAWL2/EleonHunter" \
             > "$STAGE/README.txt"

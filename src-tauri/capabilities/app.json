@@ -27,17 +27,8 @@
     "allow-get-version",
     "allow-check-update",
     "allow-install-update",
-    "allow-get-routes",
-    "allow-start-recording",
-    "allow-get-recording",
-    "allow-stop-recording",
-    "allow-save-recording",
-    "allow-cancel-recording",
-    "allow-delete-route",
-    "allow-select-route",
     "allow-save-log",
     "allow-test-webhook",
-    "allow-save-names",
-    "allow-set-new-route"
+    "allow-save-names"
   ]
 }

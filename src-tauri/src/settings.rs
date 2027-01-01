@@ -54,9 +54,9 @@ pub struct Settings {
     pub check_updates: bool,
     pub chime: bool,
     pub chime_volume: u32,
-    pub walk_back: bool,
-    pub walk_back_minutes: u32,
     pub keep_awake: bool,
+    /// Pause while another window (not the game) is in front.
+    pub focus_guard: bool,
     /// Stop with a warning noise when the Eleon name read is unclear.
     pub pause_unclear: bool,
     /// Press Space (Jump) when the user gives no input for a while.
@@ -103,9 +103,8 @@ impl Default for Settings {
             check_updates: true,
             chime: true,
             chime_volume: 70,
-            walk_back: true,
-            walk_back_minutes: 5,
             keep_awake: true,
+            focus_guard: true,
             pause_unclear: true,
             anti_afk: true,
             anti_afk_minutes: 5,
@@ -190,7 +189,6 @@ pub fn sanitize(mut settings: Settings) -> Result<Settings, String> {
         return Err("Start hunt and Stop hunt must use different keys.".to_string());
     }
     settings.chime_volume = settings.chime_volume.min(100);
-    settings.walk_back_minutes = settings.walk_back_minutes.clamp(1, 30);
     settings.anti_afk_minutes = settings.anti_afk_minutes.clamp(1, 15);
     // A Discord webhook URL: empty (alerts off / no URL yet) or a real
     // Discord webhook link. Anything else is refused so a typo cannot send
@@ -289,9 +287,8 @@ pub fn to_ini(settings: &Settings) -> String {
     out.push_str("\n[hunt]\n");
     out.push_str(&format!("chime={}\n", yes_no(settings.chime)));
     out.push_str(&format!("chime_volume={}\n", settings.chime_volume));
-    out.push_str(&format!("walk_back={}\n", yes_no(settings.walk_back)));
-    out.push_str(&format!("walk_back_minutes={}\n", settings.walk_back_minutes));
     out.push_str(&format!("keep_awake={}\n", yes_no(settings.keep_awake)));
+    out.push_str(&format!("focus_guard={}\n", yes_no(settings.focus_guard)));
     out.push_str(&format!("pause_unclear={}\n", yes_no(settings.pause_unclear)));
     out.push_str(&format!("anti_afk={}\n", yes_no(settings.anti_afk)));
     out.push_str(&format!("anti_afk_minutes={}\n", settings.anti_afk_minutes));
@@ -360,9 +357,8 @@ pub fn from_ini(text: &str) -> Settings {
             }
             "chime" => s.chime = parse_bool(value, d.chime),
             "chime_volume" => s.chime_volume = parse_number(value, d.chime_volume),
-            "walk_back" => s.walk_back = parse_bool(value, d.walk_back),
-            "walk_back_minutes" => s.walk_back_minutes = parse_number(value, d.walk_back_minutes),
             "keep_awake" => s.keep_awake = parse_bool(value, d.keep_awake),
+            "focus_guard" => s.focus_guard = parse_bool(value, d.focus_guard),
             "pause_unclear" => s.pause_unclear = parse_bool(value, d.pause_unclear),
             "anti_afk" => s.anti_afk = parse_bool(value, d.anti_afk),
             "anti_afk_minutes" => s.anti_afk_minutes = parse_number(value, d.anti_afk_minutes),
@@ -531,9 +527,8 @@ mod tests {
         s.check_updates = false;
         s.chime = false;
         s.chime_volume = 35;
-        s.walk_back = false;
-        s.walk_back_minutes = 12;
         s.keep_awake = false;
+        s.focus_guard = false;
         s.pause_unclear = false;
         s.anti_afk = false;
         s.anti_afk_minutes = 9;
@@ -554,8 +549,7 @@ mod tests {
         assert!(!back.minimize_to_tray && !back.close_to_tray);
         assert_eq!(back.start_page, StartPage::Wiki);
         assert!(!back.check_updates && !back.chime && back.chime_volume == 35);
-        assert!(!back.walk_back && back.walk_back_minutes == 12);
-        assert!(!back.keep_awake && !back.pause_unclear);
+        assert!(!back.keep_awake && !back.focus_guard && !back.pause_unclear);
         assert!(!back.anti_afk && back.anti_afk_minutes == 9);
         assert!(!back.shiny_alert && back.discord_alerts);
         assert_eq!(back.discord_webhook, "https://discord.com/api/webhooks/42/abc_DEF-123");
@@ -615,7 +609,7 @@ mod tests {
         assert!(!s.chime);
         assert_eq!(s.chime_volume, d.chime_volume);
         assert!(!s.overlay);
-        assert_eq!(s.walk_back_minutes, d.walk_back_minutes);
+        assert!(s.focus_guard);
         // A changed key code without a label gets a readable label.
         let s = from_ini("start_key=120\n");
         assert_eq!(s.start_key.code, 120);

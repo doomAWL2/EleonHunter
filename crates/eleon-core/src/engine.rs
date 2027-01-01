@@ -7,34 +7,30 @@ use std::time::{Duration, Instant};
 
 use crate::name;
 use crate::rng::Rng;
-use crate::route::RouteStep;
 use crate::sound;
-use crate::trail::{opposite, Step, Trail};
 use crate::vision::{self, Frame};
-use crate::win::{audio, input, ocr, power, screen};
+use crate::win::{audio, focus, input, ocr, power, screen};
 
-pub const COOLDOWN: f32 = 3.5; // seconds of moving around between battles
 pub const VOLUME: f32 = 0.7; // chime volume, 0 to 1
 pub const STUCK_LEVEL: f32 = 2.0; // raise if it keeps walking into walls
-pub const NO_ENCOUNTER_LIMIT: f32 = 300.0; // seconds without a real battle before walking back
 pub const GRASS_LEVEL: f32 = 0.3; // higher = fussier about what counts as grass
 pub const TURN_SPEED: f32 = 220.0; // camera turn while searching, pixels per second
-/// Seconds of pacing before the hunter walks back to the spot it came from.
-pub const HOME_LEASH: f32 = 5.0;
-/// Seconds of held route keys with no change on screen before a wall counts
-/// as blocking the route.
-pub const ROUTE_STUCK_SECONDS: f32 = 2.0;
-/// Seconds to back off and to step sideways when a wall blocks the route.
-pub const UNSTUCK_BACK: f32 = 0.45;
-pub const UNSTUCK_SIDE: f32 = 0.45;
-/// Camera pixels of the sideways step around a wall.
-pub const UNSTUCK_TURN: i32 = 200;
+/// Seconds to back off when a wall blocks the way to a marker.
+pub const UNSTUCK_BACK: f32 = 0.28;
+/// Seconds of pacing before the direction flips (A+S becomes D+W, and back).
+pub const PACE_FLIP_SECONDS: f32 = 5.0;
 /// Seconds with no grass in view while pacing before stepping out of a corner.
 pub const GRASS_LOST_SECONDS: f32 = 2.5;
 /// Seconds to walk to and wait at a clock marker before looking elsewhere.
-pub const TIMER_WAIT: f32 = 8.0;
-/// Seconds to leave a clock marker alone after that wait ran out.
-pub const TIMER_REST: f32 = 10.0;
+pub const TIMER_WAIT: f32 = 10.0;
+/// Seconds to leave clock markers alone after that wait ran out.
+pub const TIMER_REST: f32 = 4.0;
+/// Seconds to give the battle screen to close after an escape.
+pub const AFTER_BATTLE_WAIT: f32 = 0.45;
+/// Seconds of one A/D tap while walking in place on a clock marker.
+pub const JITTER: f32 = 0.11;
+/// Seconds between the A/D taps.
+pub const JITTER_GAP: f32 = 0.10;
 /// How many times the name is read again before the hunt pauses.
 pub const NAME_TRIES: u32 = 4;
 
@@ -48,6 +44,8 @@ const CONT_AREA: (f32, f32, f32, f32) = (0.35, 0.5, 0.9, 0.95);
 pub enum HuntEvent {
     Log(String),
     Encounters(u32),
+    /// What the hunter is doing right now ("Looking around", "Waiting for the !", ...).
+    Phase(String),
     Finished {
         found: bool,
         /// True when the hunt stopped because it was not sure what it found.
@@ -64,12 +62,10 @@ pub struct HuntOptions {
     pub chime: bool,
     /// Chime volume, 0.0 to 1.0.
     pub chime_volume: f32,
-    /// Walk back to the last normal encounter after a long time with none.
-    pub walk_back: bool,
-    /// Seconds without a normal encounter before walking back.
-    pub walk_back_seconds: f32,
     /// Keep the screen and PC awake while hunting.
     pub keep_awake: bool,
+    /// Pause while another window (not the game) is in front.
+    pub focus_guard: bool,
     /// Stop with a warning noise when the name read from the box is unclear.
     pub pause_unclear: bool,
     /// Press Space (Jump) when the user gives no input for a while.
@@ -78,8 +74,6 @@ pub struct HuntOptions {
     pub anti_afk_seconds: f32,
     /// Stop and chime when a Shiny Eleon shows up, even if it is not a target.
     pub shiny_alert: bool,
-    /// Steps of a saved route to repeat in a loop. Empty = pace in the grass.
-    pub route: Vec<RouteStep>,
     /// Names of all Eleons that can be caught in the wild. Used to tell an
     /// unclear read from a different Eleon that looks a bit like a target.
     pub known_names: Vec<String>,
@@ -90,14 +84,12 @@ impl Default for HuntOptions {
         HuntOptions {
             chime: true,
             chime_volume: VOLUME,
-            walk_back: true,
-            walk_back_seconds: NO_ENCOUNTER_LIMIT,
             keep_awake: true,
+            focus_guard: true,
             pause_unclear: true,
             anti_afk: true,
             anti_afk_seconds: 300.0,
             shiny_alert: true,
-            route: Vec::new(),
             known_names: Vec::new(),
         }
     }
@@ -160,7 +152,6 @@ pub fn start_with(
     }
     let options = HuntOptions {
         chime_volume: options.chime_volume.clamp(0.0, 1.0),
-        walk_back_seconds: options.walk_back_seconds.clamp(10.0, 3600.0),
         anti_afk_seconds: if options.anti_afk {
             options.anti_afk_seconds.clamp(20.0, 3600.0)
         } else {
@@ -218,44 +209,32 @@ struct Hunt {
     screen: (i32, i32),
     held: Vec<char>,
     turning: bool,
-    trail: Trail,
     rng: Rng,
     encounters: u32,
-    last_normal: Instant,
     next_wander: Instant,
-    /// When the keys of the current short pacing step are let go.
+    /// When the keys of the current pacing tap or jitter tap are let go.
     pace_stop: Option<Instant>,
-    /// Time of the last reset of the walk-back trail (the spot to stay near).
-    home_at: Instant,
+    /// Last phase sent to the app ("Looking around", "In battle", ...).
+    phase: String,
+    /// True while the hunt waits for the game window to come back to front.
+    focus_paused: bool,
+    /// Last time the front window was checked.
+    focus_checked: Instant,
     /// Until when a clock marker is walked to and waited at.
     timer_until: Option<Instant>,
     /// Until when clock markers are left alone.
     timer_ignore_until: Instant,
     timer_logged: bool,
-    /// Saved route steps to repeat in a loop (empty = pace in the grass).
-    route: Vec<RouteStep>,
-    /// Next route step to start. Wraps back to 0 after the last step.
-    route_at: usize,
-    /// When the current route step started (None = between steps).
-    route_started: Option<Instant>,
-    /// How long the current route step lasts.
-    route_len: Duration,
-    route_announced: bool,
-    /// Moves to replay (opposite keys, opposite turns) to walk back to the
-    /// saved route after a marker or clock took the hunter off it.
-    route_detour: Vec<Step>,
-    /// Time left of the route step that was cut short by a battle, a marker
-    /// or a wall on the route.
-    route_resume: Option<Duration>,
-    /// True while the hunter is off the saved route and still has to walk back.
-    route_off: bool,
-    /// Screen check for a wall while a route step holds keys: the start of
-    /// the window, the screenshot then, and if keys were held in the window.
-    route_watch: Option<(Instant, Vec<i32>, bool)>,
-    /// Seconds of held route keys with no change on screen.
-    route_still: f32,
-    /// Side of the next sideways step around a wall (true = right).
-    route_side: bool,
+    /// True once a clock marker is the target and no "!" has shown yet.
+    timer_waiting: bool,
+    /// Next A/D tap time and which key (true = D) while walking in place.
+    jitter_next: Instant,
+    jitter_right: bool,
+    /// Pacing direction: 0 up-right, 1 down-right, 2 down-left, 3 up-left.
+    /// It flips to the opposite every few seconds so the hunter walks back.
+    pace_diag: usize,
+    /// Seconds spent pacing since the last direction flip.
+    pace_seconds: f32,
     /// First moment no grass was in view while pacing (None = grass in view).
     grass_lost: Option<Instant>,
     /// Last time the user touched the keyboard or mouse.
@@ -270,7 +249,9 @@ impl Hunt {
     fn new(targets: Vec<String>, stop: Arc<AtomicBool>, sink: Sink, options: HuntOptions) -> Self {
         screen::init_dpi();
         let now = Instant::now();
-        let route = options.route.clone();
+        let mut rng = Rng::from_time();
+        let pace_diag = rng.below(4) as usize;
+        let jitter_right = rng.below(2) == 0;
         Hunt {
             targets,
             stop,
@@ -279,27 +260,21 @@ impl Hunt {
             screen: screen::screen_size(),
             held: Vec::new(),
             turning: false,
-            trail: Trail::new(),
-            rng: Rng::from_time(),
+            rng,
             encounters: 0,
-            last_normal: now,
             next_wander: now,
             pace_stop: None,
-            home_at: now,
+            phase: String::new(),
+            focus_paused: false,
+            focus_checked: now - Duration::from_secs(1),
             timer_until: None,
             timer_ignore_until: now,
             timer_logged: false,
-            route,
-            route_at: 0,
-            route_started: None,
-            route_len: Duration::ZERO,
-            route_announced: false,
-            route_detour: Vec::new(),
-            route_resume: None,
-            route_off: false,
-            route_watch: None,
-            route_still: 0.0,
-            route_side: true,
+            timer_waiting: false,
+            jitter_next: now,
+            jitter_right,
+            pace_diag,
+            pace_seconds: 0.0,
             grass_lost: None,
             last_user: now,
             last_afk: now,
@@ -311,11 +286,55 @@ impl Hunt {
         (self.sink)(HuntEvent::Log(message.to_string()));
     }
 
+    /// Tell the app what the hunter is doing now, when it changed.
+    fn set_phase(&mut self, phase: &str) {
+        if self.phase != phase {
+            self.phase = phase.to_string();
+            (self.sink)(HuntEvent::Phase(self.phase.clone()));
+        }
+    }
+
     fn check(&self) -> Result<(), Halt> {
         if self.stop.load(Ordering::SeqCst) {
             Err(Halt::Stopped)
         } else {
             Ok(())
+        }
+    }
+
+    /// Wait while another window (not the game) is in front, so keys and
+    /// clicks never go to the wrong program. Keys are let go at once. The
+    /// front window is only asked a few times a second to keep it cheap.
+    fn ensure_focus(&mut self) -> Result<(), Halt> {
+        if !self.options.focus_guard {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if !self.focus_paused && now.duration_since(self.focus_checked) < Duration::from_millis(200) {
+            return Ok(());
+        }
+        self.focus_checked = now;
+        if focus::game_in_front() {
+            if self.focus_paused {
+                self.focus_paused = false;
+                self.log("Roblox is back in front. Continuing.");
+            }
+            return Ok(());
+        }
+        self.stop_moving();
+        if !self.focus_paused {
+            self.focus_paused = true;
+            self.log("Paused: Roblox is not the front window. Click the game to continue.");
+        }
+        loop {
+            self.check()?;
+            std::thread::sleep(Duration::from_millis(200));
+            self.focus_checked = Instant::now();
+            if focus::game_in_front() {
+                self.focus_paused = false;
+                self.log("Roblox is back in front. Continuing.");
+                return Ok(());
+            }
         }
     }
 
@@ -393,7 +412,6 @@ impl Hunt {
         want.sort_unstable();
         want.dedup();
         if want != self.held {
-            self.trail.record(Instant::now(), &self.held, 0);
             for key in &self.held {
                 if !want.contains(key) {
                     input::key_up(*key);
@@ -419,41 +437,19 @@ impl Hunt {
         }
         if on {
             let pixels = ((TURN_SPEED * seconds) as i32).max(1);
-            self.trail.record(Instant::now(), &self.held, pixels);
             input::move_rel(pixels, 0);
         }
     }
 
-    /// Turn the camera by a signed number of pixels, with the right mouse
-    /// button held the way the game expects for camera turns.
-    fn turn_by(&mut self, pixels: i32) {
-        if pixels == 0 {
-            return;
-        }
-        if !self.turning {
-            input::right_down();
-            self.turning = true;
-        }
-        self.trail.record(Instant::now(), &self.held, pixels);
-        input::move_rel(pixels, 0);
-    }
-
     fn stop_moving(&mut self) {
         self.pace_stop = None;
-        self.route_started = None;
-        self.route_watch = None;
-        self.route_still = 0.0;
         self.hold(&[]);
         self.turn_camera(false, 0.0);
     }
 
-    /// True when the hunter walks a saved route (it repeats in a loop).
-    fn on_route(&self) -> bool {
-        !self.route.is_empty()
-    }
-
     /// Sleep for a short time while still listening for the Stop key.
-    fn wait(&self, seconds: f32) -> Result<(), Halt> {
+    fn wait(&mut self, seconds: f32) -> Result<(), Halt> {
+        self.ensure_focus()?;
         let end = Instant::now() + Duration::from_secs_f32(seconds.max(0.0));
         while Instant::now() < end {
             self.check()?;
@@ -462,233 +458,8 @@ impl Hunt {
         Ok(())
     }
 
-    /// Back away from a wall that blocks `keys`, take one step to the side
-    /// (turn the camera, walk forward, turn back, so the heading stays the
-    /// same) and stand still again.
-    fn sidestep_around(&mut self, keys: &[char]) -> Result<(), Halt> {
-        let back: Vec<char> = keys.iter().map(|k| opposite(*k)).collect();
-        self.hold(&[]);
-        self.turn_camera(false, 0.0);
-        if !back.is_empty() {
-            self.hold(&back);
-            self.wait(UNSTUCK_BACK)?;
-            self.hold(&[]);
-        }
-        let side = if self.route_side { 1 } else { -1 };
-        self.route_side = !self.route_side;
-        self.turn_by(side * UNSTUCK_TURN);
-        self.hold(&['w']);
-        self.wait(UNSTUCK_SIDE)?;
-        self.hold(&[]);
-        self.turn_by(-side * UNSTUCK_TURN);
-        self.turn_camera(false, 0.0);
-        Ok(())
-    }
-
-    /// A wall blocks the current route step: let go of the step keys, back
-    /// off a little, step to the side and pick the step up again for the
-    /// time it had left.
-    fn step_around_wall(&mut self) -> Result<(), Halt> {
-        self.log("Blocked by a wall on the saved route. Stepping around it.");
-        let now = Instant::now();
-        let left = self
-            .route_started
-            .map(|started| self.route_len.saturating_sub(now.duration_since(started)))
-            .unwrap_or(Duration::ZERO);
-        let keys = self.held.clone();
-        self.stop_moving();
-        self.sidestep_around(&keys)?;
-        self.route_resume = Some(left.max(Duration::from_millis(1)));
-        self.route_started = None;
-        self.route_watch = None;
-        self.route_still = 0.0;
-        Ok(())
-    }
-
-    /// Watch a held route step for a wall: compare small screenshots once a
-    /// second. Two seconds of held keys with no change on screen mean a wall
-    /// is blocking the route; step around it and carry on with the step.
-    fn check_route_stuck(&mut self, now: Instant, image: &Frame) -> Result<(), Halt> {
-        let held = !self.held.is_empty();
-        let Some((since, before, had_keys)) = self.route_watch.take() else {
-            self.route_watch = Some((now, vision::thumbnail(image), held));
-            return Ok(());
-        };
-        let had_keys = had_keys || held;
-        let elapsed = now.duration_since(since).as_secs_f32();
-        if elapsed < 1.0 {
-            self.route_watch = Some((since, before, had_keys));
-            return Ok(());
-        }
-        let after = vision::thumbnail(image);
-        let still = vision::mean_abs_diff(&before, &after) < STUCK_LEVEL;
-        self.route_watch = Some((now, after, held));
-        if !had_keys {
-            return Ok(());
-        }
-        if still {
-            self.route_still += elapsed;
-        } else {
-            self.route_still = 0.0;
-        }
-        if self.route_still < ROUTE_STUCK_SECONDS {
-            return Ok(());
-        }
-        self.step_around_wall()
-    }
-
-    /// One look at the saved route while looking for markers: start the next
-    /// step (keys held and camera turn) and end it when its time is over.
-    /// Steps run in order and the route repeats in a loop. After a battle, a
-    /// marker chase or a wall the current step carries on for the time it had
-    /// left. A step that pushes against a wall is stepped around.
-    fn follow_route(&mut self, now: Instant, image: &Frame) -> Result<(), Halt> {
-        if self.route.is_empty() {
-            return Ok(());
-        }
-        if !self.route_announced {
-            self.route_announced = true;
-            self.log("On the saved route: repeating the recorded steps in a loop. Keep the game in front.");
-        }
-        if let Some(started) = self.route_started {
-            if now.duration_since(started) >= self.route_len {
-                self.hold(&[]);
-                self.turn_camera(false, 0.0);
-                self.route_started = None;
-                self.route_at = (self.route_at + 1) % self.route.len();
-            }
-        }
-        if self.route_started.is_none() {
-            if let Some(left) = self.route_resume.take() {
-                // Carry on with the part of a step that a battle, a marker or
-                // a wall cut short. Its camera turn was made when the step
-                // first started, so only its keys are held again.
-                let step = self.route[self.route_at].clone();
-                self.hold(&step.keys);
-                self.route_len = left.max(Duration::from_millis(1));
-                self.route_started = Some(now);
-                return Ok(());
-            }
-            let step = self.route[self.route_at].clone();
-            let turned = step.turn != 0;
-            if turned {
-                self.turn_by(step.turn);
-            }
-            self.hold(&step.keys);
-            self.route_len = Duration::from_secs_f32(step.seconds.max(0.0));
-            if self.route_len.is_zero() {
-                // A step with no time ends on the next look.
-                self.route_len = Duration::from_millis(1);
-            }
-            self.route_started = Some(now);
-            if turned {
-                // The turn itself changed the screen: compare later.
-                self.route_watch = None;
-            }
-            return Ok(());
-        }
-        self.check_route_stuck(now, image)
-    }
-
-    /// Walk back to the saved route after a marker or clock took the hunter
-    /// off it: the moves walked since leaving the route are replayed newest
-    /// first with the keys swapped (W↔S, A↔D) and the camera turns reversed.
-    /// Then the route step that was cut short carries on for the time it had
-    /// left. Returns a Run button when a battle starts on the way back; the
-    /// rest of the way back is kept for after that battle. A wall on the way
-    /// back is stepped around.
-    fn return_to_route(&mut self) -> Result<Option<ocr::Word>, Halt> {
-        self.stop_moving();
-        if self.route_detour.is_empty() {
-            // First call after leaving the route: take the moves out of the
-            // trail, so the way back itself is not recorded as a detour.
-            self.route_detour = self.trail.undo_plan();
-            self.trail.clear(Instant::now());
-        }
-        let mut checked = Instant::now() - Duration::from_secs(1);
-        let mut watch: Option<(Instant, Vec<i32>)> = None;
-        let mut still_secs = 0.0f32;
-        while !self.route_detour.is_empty() {
-            self.check()?;
-            let step = self.route_detour[0].clone();
-            if step.turn != 0 {
-                input::right_down();
-                self.turning = true;
-                input::move_rel(step.turn, 0);
-                // The turn is made once; do not make it again after a battle.
-                self.route_detour[0].turn = 0;
-                // The turn changed the screen: compare later.
-                watch = None;
-            }
-            self.hold(&step.keys);
-            let mut until = Instant::now() + Duration::from_secs_f32(step.seconds.max(0.0));
-            loop {
-                let now = Instant::now();
-                self.check()?;
-                if now >= until {
-                    break;
-                }
-                if checked.elapsed().as_secs_f32() > 0.4 {
-                    checked = now;
-                    if let Some(run) = self.find_run() {
-                        // Battle on the way back: keep the time left of this
-                        // move for later.
-                        let left = until.saturating_duration_since(now).as_secs_f32();
-                        self.route_detour[0].seconds = left;
-                        self.stop_moving();
-                        return Ok(Some(run));
-                    }
-                }
-                if !step.keys.is_empty() {
-                    if watch.is_none() {
-                        watch = screen::full_screen()
-                            .ok()
-                            .map(|frame| (Instant::now(), vision::thumbnail(&frame)));
-                    }
-                    if let Some((since, before)) = watch.as_ref() {
-                        if now.duration_since(*since).as_secs_f32() >= 1.0 {
-                            match screen::full_screen() {
-                                Ok(frame) => {
-                                    let after = vision::thumbnail(&frame);
-                                    let still = vision::mean_abs_diff(before, &after) < STUCK_LEVEL;
-                                    watch = Some((now, after));
-                                    if still {
-                                        still_secs += 1.0;
-                                    } else {
-                                        still_secs = 0.0;
-                                    }
-                                }
-                                Err(_) => watch = None,
-                            }
-                        }
-                    }
-                    if still_secs >= ROUTE_STUCK_SECONDS {
-                        // A wall is in the way: step back and sideways, then
-                        // keep walking back for the time that was left.
-                        self.log("Blocked by a wall on the way back to the route. Stepping around it.");
-                        let left = until.saturating_duration_since(Instant::now());
-                        let keys = self.held.clone();
-                        self.hold(&[]);
-                        self.turn_camera(false, 0.0);
-                        self.sidestep_around(&keys)?;
-                        self.hold(&step.keys);
-                        until = Instant::now() + left;
-                        still_secs = 0.0;
-                        watch = None;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            self.route_detour.remove(0);
-        }
-        self.stop_moving();
-        self.route_off = false;
-        self.trail.clear(Instant::now());
-        self.log("Back on the saved route.");
-        Ok(None)
-    }
-
-    /// Let go of the keys of a pacing step when its short time is over.
+    /// Let go of the keys of a pacing or walk-in-place tap when its short
+    /// time is over.
     fn end_pace(&mut self, now: Instant) {
         if let Some(stop) = self.pace_stop {
             if now >= stop {
@@ -698,23 +469,23 @@ impl Hunt {
         }
     }
 
-    /// Anchor the spot to stay near: forget the trail walked so far.
-    fn clear_home(&mut self) {
-        let now = Instant::now();
-        self.trail.clear(now);
-        self.home_at = now;
-    }
-
-    /// Pacing on the spot: short grass-gated steps with pauses between, so
-    /// the hunter stays in the same patch instead of walking off. When no
-    /// grass is in view for a while (a wall or a corner fills the screen), it
-    /// takes a short step forward to get out of the corner.
+    /// Pacing on the spot: short grass-gated steps with pauses between, in
+    /// one diagonal direction (for example A+S). The direction flips to the
+    /// opposite every few seconds (D+W), so the hunter walks back instead of
+    /// drifting one way. When no grass is in view for a while (a wall or a
+    /// corner fills the screen), it takes a short step forward to get out.
     fn wander(&mut self, image: Option<&Frame>) -> Result<(), Halt> {
         let now = Instant::now();
-        let keys = match image {
-            Some(frame) => vision::wander_keys(&vision::grass_scores(frame), GRASS_LEVEL, &mut self.rng),
-            None => Vec::new(),
+        let scores = match image {
+            Some(frame) => vision::grass_scores(frame),
+            None => [0.0; 8],
         };
+        // Walk the current diagonal if it has grass; at the edge of the patch
+        // step toward thicker grass instead.
+        let mut keys = vision::diagonal_keys(&scores, GRASS_LEVEL, self.pace_diag);
+        if keys.is_empty() {
+            keys = vision::wander_keys(&scores, GRASS_LEVEL, &mut self.rng);
+        }
         if keys.is_empty() {
             // No grass to step on: stand still and look around. If it stays
             // that way, step forward to get the camera out of a wall.
@@ -724,7 +495,6 @@ impl Hunt {
             if now.duration_since(lost).as_secs_f32() >= GRASS_LOST_SECONDS {
                 self.log("No grass in view. Taking a short step out of the corner.");
                 self.grass_lost = None;
-                self.clear_home();
                 self.hold(&['w']);
                 self.wait(0.55)?;
                 self.hold(&[]);
@@ -743,20 +513,24 @@ impl Hunt {
     }
 
     /// Walk somewhere else for a moment when the hunter keeps hitting the
-    /// same wall: turn the camera a random amount and step onto grass for a
-    /// short moment, then carry on with the search.
+    /// same wall: turn the camera a random amount and take a short grass
+    /// step, then carry on with the search.
     fn scramble(&mut self) {
-        let turn = self.rng.between(0.6, 1.6);
+        let turn = self.rng.between(0.5, 1.1);
         self.turn_camera(true, turn);
         self.turn_camera(false, 0.0);
         let frame = screen::full_screen().ok();
-        let keys = match frame.as_ref() {
-            Some(f) => vision::wander_keys(&vision::grass_scores(f), GRASS_LEVEL, &mut self.rng),
-            None => Vec::new(),
+        let scores = match frame.as_ref() {
+            Some(f) => vision::grass_scores(f),
+            None => [0.0; 8],
         };
+        let mut keys = vision::diagonal_keys(&scores, GRASS_LEVEL, self.pace_diag);
+        if keys.is_empty() {
+            keys = vision::wander_keys(&scores, GRASS_LEVEL, &mut self.rng);
+        }
         if !keys.is_empty() {
             self.hold(&keys);
-            std::thread::sleep(Duration::from_millis(500 + self.rng.below(400) as u64));
+            std::thread::sleep(Duration::from_millis(220 + self.rng.below(160) as u64));
         }
         self.stop_moving();
     }
@@ -826,6 +600,7 @@ impl Hunt {
         let end = Instant::now() + Duration::from_secs_f32(seconds);
         while Instant::now() < end {
             self.check()?;
+            self.ensure_focus()?;
             if let Some(word) = self.find_word(area, wanted, false) {
                 return Ok(Some(word));
             }
@@ -838,8 +613,9 @@ impl Hunt {
     /// move the mouse a few pixels and straight back to the same spot (Roblox
     /// often ignores a click without movement), press the left button, then
     /// move the mouse away so it does not hover over buttons.
-    fn press(&self, x: i32, y: i32) -> Result<(), Halt> {
+    fn press(&mut self, x: i32, y: i32) -> Result<(), Halt> {
         self.check()?;
+        self.ensure_focus()?;
         input::move_to(x, y);
         std::thread::sleep(Duration::from_millis(180));
         input::move_rel(3, 0);
@@ -856,13 +632,13 @@ impl Hunt {
 
     /// Click the middle of a word's box (a button found by OCR on screen),
     /// so Yes, Continue and Run are hit in the middle and not on the side.
-    fn press_word(&self, word: &ocr::Word) -> Result<(), Halt> {
+    fn press_word(&mut self, word: &ocr::Word) -> Result<(), Halt> {
         let (x, y) = word.center();
         self.press(x, y)
     }
 
     /// Read the Eleon's name from the "Are you sure you want to run away
-    /// from ...?" box above Yes. The box can be light with dark text or
+    /// from ...?\" box above Yes. The box can be light with dark text or
     /// dark with white text, so try a few copies until one gives a name.
     fn read_name(&self, yes: &ocr::Word) -> String {
         let scale = self.screen.1 as f32 / 1080.0;
@@ -960,23 +736,6 @@ impl Hunt {
         }
     }
 
-    /// Does the wild Eleon's name panel, top right, say "Enraged"?
-    fn panel_says_enraged(&self) -> bool {
-        let (w, h) = (self.screen.0 as f32, self.screen.1 as f32);
-        let left = (0.68 * w) as i32;
-        let top = (0.03 * h) as i32;
-        let width = (w - 0.68 * w) as i32;
-        let height = (0.14 * h) as i32;
-        let Ok(raw) = screen::capture(left, top, width, height) else {
-            return false;
-        };
-        let prepared = raw.thresholded(170).upscaled(2);
-        match ocr::words(&prepared) {
-            Ok(words) => name::says_enraged(&ocr::join_text(&words)),
-            Err(_) => false,
-        }
-    }
-
     // ---------- hunting steps ----------
 
     /// Walk around until a battle starts, then return the Run button.
@@ -989,8 +748,10 @@ impl Hunt {
         let mut since = Instant::now();
         let mut stuck_runs = 0u32;
         let mut capture_errors = 0u32;
+        self.set_phase("Looking around");
         loop {
             self.check()?;
+            self.ensure_focus()?;
             let now = Instant::now();
             self.anti_afk(now);
             let passed = now.duration_since(last).as_secs_f32().min(0.1);
@@ -998,33 +759,9 @@ impl Hunt {
             if now.duration_since(checked).as_secs_f32() > 0.4 {
                 checked = now;
                 if let Some(run) = self.find_run() {
-                    if self.on_route() && !self.route_off {
-                        // A battle cut the route step short: carry on with the
-                        // rest of it after the battle, with the same heading.
-                        if let Some(started) = self.route_started {
-                            self.route_resume = Some(self.route_len.saturating_sub(now.duration_since(started)));
-                        }
-                    }
                     self.stop_moving();
                     return Ok(run);
                 }
-            }
-            if self.options.walk_back
-                && self.route.is_empty()
-                && !self.route_off
-                && now.duration_since(self.last_normal).as_secs_f32() > self.options.walk_back_seconds
-            {
-                let minutes = (self.options.walk_back_seconds / 60.0).round().max(1.0) as u32;
-                self.log(&format!(
-                    "No encounters for {minutes} minute{}. Walking back to the last spot.",
-                    if minutes == 1 { "" } else { "s" }
-                ));
-                if let Some(run) = self.go_back()? {
-                    return Ok(run);
-                }
-                self.last_normal = Instant::now();
-                last = Instant::now();
-                continue;
             }
             let image = match screen::full_screen() {
                 Ok(frame) => {
@@ -1051,22 +788,35 @@ impl Hunt {
                 None
             };
             let target: Option<(f32, f32, bool)> = match (marker, timer) {
-                (Some((x, y)), _) => Some((x, y, false)),
+                (Some((x, y)), _) => {
+                    if self.timer_waiting {
+                        self.timer_waiting = false;
+                        self.log("The clock marker turned into a !. Walking over it.");
+                    }
+                    self.timer_until = None;
+                    Some((x, y, false))
+                }
                 (None, Some((x, y))) => {
                     if self.timer_until.is_none() {
                         self.timer_until = Some(now + Duration::from_secs_f32(TIMER_WAIT));
                         if !self.timer_logged {
                             self.timer_logged = true;
-                            self.log("Saw a clock marker over the grass. Walking to it and waiting for the !.");
+                            self.log("Saw a clock marker. Walking to it and waiting for the !.");
                         }
                     }
                     if self.timer_until.map(|t| now < t).unwrap_or(false) {
+                        self.timer_waiting = true;
                         Some((x, y, true))
                     } else {
-                        // Waited long enough: look elsewhere for a while.
+                        // Waited long enough: look elsewhere for a while and
+                        // take small steps.
                         self.timer_until = None;
+                        self.timer_waiting = false;
                         self.timer_ignore_until = now + Duration::from_secs_f32(TIMER_REST);
+                        self.log("The clock marker did not turn into a !. Looking around for a moment.");
                         seen = now - Duration::from_secs(10);
+                        self.pace_stop = None;
+                        self.hold(&[]);
                         None
                     }
                 }
@@ -1080,103 +830,107 @@ impl Hunt {
                     if !is_timer {
                         self.timer_until = None;
                     }
-                    if self.on_route() && !self.route_off {
-                        // Leave the saved route to walk to the marker. The
-                        // moves walked from here on are recorded and replayed
-                        // in reverse afterwards, so the hunter stands on the
-                        // route spot again before it carries on.
-                        if let Some(started) = self.route_started {
-                            self.route_resume = Some(self.route_len.saturating_sub(now.duration_since(started)));
-                        }
-                        self.route_off = true;
-                        self.hold(&[]);
-                        self.turn_camera(false, 0.0);
-                        self.trail.clear(now);
-                        self.route_watch = None;
-                        self.route_still = 0.0;
-                    }
-                    self.turn_camera(false, 0.0);
-                    self.pace_stop = None;
-                    self.route_started = None;
-                    keys = vision::towards(marker_x, marker_y);
                     seen = now;
-                    self.hold(&keys);
-                    if keys.is_empty() {
-                        // Standing on the spot: wait for the battle box or "!".
+                    let on_spot = vision::on_spot(marker_x, marker_y);
+                    if is_timer {
+                        self.set_phase(if on_spot { "Waiting for the !" } else { "Walking to the clock" });
+                    } else {
+                        self.set_phase("Walking to the !");
+                    }
+                    if is_timer && on_spot {
+                        // Standing on the clock marker: tap A and D in turn to
+                        // walk in place. Walking one stud starts the 3-2-1
+                        // countdown; the "!" is walked over next.
                         before = None;
-                    } else if before.is_none() {
-                        before = Some(vision::thumbnail(&image));
-                        since = now;
-                    } else if now.duration_since(since).as_secs_f32() > 1.0 {
-                        let after = vision::thumbnail(&image);
-                        let still = before
-                            .as_ref()
-                            .map(|b| vision::mean_abs_diff(b, &after) < STUCK_LEVEL)
-                            .unwrap_or(false);
-                        if still {
-                            // Pushing against a wall is not movement: keep it
-                            // out of the walk back.
-                            self.trail.skip(now);
-                            stuck_runs += 1;
-                            if stuck_runs >= 4 {
-                                // The same wall again and again: go another way
-                                // for a moment so the hunt never locks up.
-                                if is_timer {
-                                    self.log("Stuck on the way to a clock marker. Trying another way.");
-                                } else {
-                                    self.log("Stuck on the way to a marker. Trying another way.");
-                                }
-                                self.scramble();
-                                stuck_runs = 0;
-                            } else {
-                                self.log("Looks stuck, backing off.");
-                                let back = vision::towards(1.0 - marker_x, 1.0 - marker_y);
-                                self.hold(&back);
-                                std::thread::sleep(Duration::from_millis(600));
-                                self.hold(&[]);
+                        keys.clear();
+                        if self.pace_stop.is_none() {
+                            if now >= self.jitter_next {
+                                let key = if self.jitter_right { 'd' } else { 'a' };
+                                self.jitter_right = !self.jitter_right;
+                                self.hold(&[key]);
+                                self.pace_stop = Some(now + Duration::from_secs_f32(JITTER));
+                                self.jitter_next = now + Duration::from_secs_f32(JITTER + JITTER_GAP);
                             }
                         } else {
-                            stuck_runs = 0;
+                            self.end_pace(now);
                         }
-                        before = None;
+                    } else {
+                        // Walking to the marker: hold the keys toward it. A
+                        // walk-in-place tap is let go first.
+                        if self.pace_stop.is_some() {
+                            self.end_pace(now);
+                        }
+                        if self.pace_stop.is_none() {
+                            keys = vision::towards(marker_x, marker_y);
+                            self.hold(&keys);
+                            if keys.is_empty() {
+                                // Standing on the spot: wait for the battle box or "!".
+                                before = None;
+                            } else if before.is_none() {
+                                before = Some(vision::thumbnail(&image));
+                                since = now;
+                            } else if now.duration_since(since).as_secs_f32() > 1.0 {
+                                let after = vision::thumbnail(&image);
+                                let still = before
+                                    .as_ref()
+                                    .map(|b| vision::mean_abs_diff(b, &after) < STUCK_LEVEL)
+                                    .unwrap_or(false);
+                                if still {
+                                    stuck_runs += 1;
+                                    if stuck_runs >= 4 {
+                                        // The same wall again and again: go
+                                        // another way for a moment.
+                                        if is_timer {
+                                            self.log("Stuck on the way to a clock marker. Trying another way.");
+                                        } else {
+                                            self.log("Stuck on the way to a marker. Trying another way.");
+                                        }
+                                        self.scramble();
+                                        stuck_runs = 0;
+                                    } else {
+                                        self.log("Looks stuck, backing off a little.");
+                                        let back = vision::towards(1.0 - marker_x, 1.0 - marker_y);
+                                        self.hold(&back);
+                                        self.wait(UNSTUCK_BACK)?;
+                                        self.hold(&[]);
+                                    }
+                                } else {
+                                    stuck_runs = 0;
+                                }
+                                before = None;
+                            }
+                        }
                     }
                 }
                 None => {
-                    if now.duration_since(seen).as_secs_f32() < 0.5 {
+                    if now.duration_since(seen).as_secs_f32() < 0.5 && !keys.is_empty() {
                         // Keep going if the marker is hidden for a moment.
-                        self.hold(&keys);
+                        if self.pace_stop.is_some() {
+                            self.end_pace(now);
+                        }
+                        if self.pace_stop.is_none() {
+                            self.hold(&keys);
+                        }
                     } else {
                         before = None;
-                        if self.route_off {
-                            // The marker is gone (or its battle is over): walk
-                            // the recorded moves back to the route, then carry
-                            // on with the saved route.
-                            if let Some(run) = self.return_to_route()? {
-                                return Ok(run);
-                            }
-                            last = Instant::now();
-                            continue;
-                        }
-                        if self.pace_stop.is_none() && !self.on_route() {
-                            // Let go of the keys used to walk toward a lost marker.
+                        self.timer_waiting = false;
+                        // Let go of the keys used to walk toward a lost marker.
+                        if self.pace_stop.is_some() {
+                            self.end_pace(now);
+                        } else if !self.held.is_empty() {
                             self.hold(&[]);
                         }
-                        self.end_pace(now);
-                        if self.pace_stop.is_none() && self.on_route() {
-                            // Saved route mode: repeat the recorded steps in a loop.
-                            self.follow_route(now, &image)?;
-                        } else if self.pace_stop.is_none() {
-                            // Stay in the area: after a few seconds of pacing
-                            // walk the trail back to the spot we came from.
-                            if now.duration_since(self.home_at).as_secs_f32() >= HOME_LEASH {
-                                if let Some(run) = self.go_back()? {
-                                    return Ok(run);
-                                }
-                                self.home_at = Instant::now();
-                                self.next_wander = Instant::now()
-                                    + Duration::from_secs_f32(self.rng.between(0.3, 0.8));
-                                continue;
+                        if self.pace_stop.is_none() {
+                            self.set_phase("Looking around");
+                            // Flip the walking direction every few seconds, so
+                            // the hunter walks back a little instead of
+                            // drifting one way. Timers and "!" pause this.
+                            self.pace_seconds += passed;
+                            if self.pace_seconds >= PACE_FLIP_SECONDS {
+                                self.pace_seconds = 0.0;
+                                self.pace_diag = (self.pace_diag + 2) % 4;
                             }
+                            // Small steps when nothing is in sight.
                             if now >= self.next_wander {
                                 self.wander(Some(&image))?;
                             }
@@ -1193,77 +947,31 @@ impl Hunt {
         }
     }
 
-    /// Undo the movements made since the last real encounter.
-    /// Returns a Run button when a battle starts on the way back.
-    fn go_back(&mut self) -> Result<Option<ocr::Word>, Halt> {
+    /// Give the battle screen a moment to close after an escape, then look
+    /// straight for the next clock marker or "!". The clock markers almost
+    /// always show up right next to the player after a battle, so the hunter
+    /// stays on the spot instead of walking off.
+    fn after_battle(&mut self) -> Result<(), Halt> {
         self.stop_moving();
-        let plan = self.trail.undo_plan();
-        let mut checked = Instant::now() - Duration::from_secs(1);
-        for step in plan {
-            self.check()?;
-            if step.turn != 0 {
-                input::right_down();
-                self.turning = true;
-                input::move_rel(step.turn, 0);
-            }
-            self.hold(&step.keys);
-            let until = Instant::now() + Duration::from_secs_f32(step.seconds.max(0.0));
-            while Instant::now() < until {
-                self.check()?;
-                if checked.elapsed().as_secs_f32() > 0.4 {
-                    checked = Instant::now();
-                    if let Some(run) = self.find_run() {
-                        self.stop_moving();
-                        return Ok(Some(run));
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        self.stop_moving();
-        self.clear_home();
-        Ok(None)
-    }
-
-    /// Short WASD pacing with rests for the encounter cooldown.
-    fn cooldown(&mut self) -> Result<(), Halt> {
-        if self.on_route() {
-            // On a saved route: stand still and wait out the cooldown. Any
-            // move here would shift the walk back to the route and make the
-            // hunter drift off the route loop.
-            let end = Instant::now() + Duration::from_secs_f32(COOLDOWN);
-            while Instant::now() < end {
-                self.check()?;
-                self.anti_afk(Instant::now());
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            self.stop_moving();
-            return Ok(());
-        }
-        let end = Instant::now() + Duration::from_secs_f32(COOLDOWN);
+        self.set_phase("After battle");
+        let end = Instant::now() + Duration::from_secs_f32(AFTER_BATTLE_WAIT);
         while Instant::now() < end {
             self.check()?;
-            let now = Instant::now();
-            self.anti_afk(now);
-            self.end_pace(now);
-            if self.pace_stop.is_none() && now >= self.next_wander {
-                let frame = screen::full_screen().ok();
-                self.wander(frame.as_ref())?;
-            }
+            self.ensure_focus()?;
+            self.anti_afk(Instant::now());
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.stop_moving();
         Ok(())
     }
 
     fn click_continue(&mut self, mut cont: ocr::Word) -> Result<bool, Halt> {
         for _ in 0..12 {
-            std::thread::sleep(Duration::from_millis(700));
+            self.wait(0.7)?;
             self.press_word(&cont)?;
-            std::thread::sleep(Duration::from_millis(1200));
+            self.wait(1.2)?;
             match self.find_continue() {
                 None => {
-                    std::thread::sleep(Duration::from_millis(800));
+                    self.wait(0.8)?;
                     match self.find_continue() {
                         None => return Ok(true),
                         Some(next) => cont = next,
@@ -1301,12 +1009,13 @@ impl Hunt {
     /// target (or on a Shiny when the shiny alert is on).
     fn battle(&mut self, run: Option<ocr::Word>) -> Result<BattleEnd, Halt> {
         let mut run = run;
-        let mut enraged = self.panel_says_enraged();
         let mut shiny = self.panel_says_shiny();
-        for attempt in 0..6 {
+        for _attempt in 0..6 {
+            self.ensure_focus()?;
             let mut yes = None;
             for retry in 0..8 {
                 self.check()?;
+                self.ensure_focus()?;
                 if let Some(button) = run.take() {
                     self.press_word(&button)?;
                 }
@@ -1332,6 +1041,7 @@ impl Hunt {
             let mut panel_used = false;
             for read_try in 0..NAME_TRIES {
                 self.check()?;
+                self.ensure_focus()?;
                 let mut read = self.read_name(&yes);
                 let mut panel = false;
                 if read.is_empty() {
@@ -1341,20 +1051,14 @@ impl Hunt {
                     if !from_panel.is_empty() {
                         read = from_panel;
                         panel = true;
-                        if self.panel_says_enraged() {
-                            enraged = true;
-                        }
                         if self.panel_says_shiny() {
                             shiny = true;
                         }
                     }
                 }
-                let (clean, read_shiny, read_enraged) = name::strip_labels(&read);
+                let (clean, read_shiny, _read_enraged) = name::strip_labels(&read);
                 if read_shiny {
                     shiny = true;
-                }
-                if read_enraged {
-                    enraged = true;
                 }
                 let next = if clean.is_empty() {
                     name::Reading::Other(String::new())
@@ -1390,15 +1094,6 @@ impl Hunt {
             }
             if panel_used && !name.is_empty() {
                 self.log("Read the name from the battle panel.");
-            }
-            if attempt == 0 && !name.is_empty() && !enraged {
-                // This is a normal encounter: remember this spot to come back to.
-                self.last_normal = Instant::now();
-                // While off the saved route the trail holds the way back to
-                // the route; keep it.
-                if !self.route_off {
-                    self.clear_home();
-                }
             }
             if !name.is_empty() {
                 let (_, score) = self.closest_target(&name);
@@ -1471,11 +1166,12 @@ impl Hunt {
 
             // Wrong Eleon: run away and get back to the grass.
             self.press_word(&yes)?;
-            std::thread::sleep(Duration::from_secs(2));
+            self.wait(2.0)?;
             let end = Instant::now() + Duration::from_secs(25);
             let mut cont: Option<ocr::Word> = None;
             while Instant::now() < end {
                 self.check()?;
+                self.ensure_focus()?;
                 if let Some(found) = self.find_continue() {
                     cont = Some(found);
                     break;
@@ -1498,7 +1194,7 @@ impl Hunt {
                 // game lagged. If the box is still open, press Yes again.
                 if let Some(again) = self.wait_word(YES_AREA, "yes", 1.0)? {
                     self.press_word(&again)?;
-                    std::thread::sleep(Duration::from_secs(2));
+                    self.wait(2.0)?;
                     if let Some(found) = self.find_continue() {
                         if self.click_continue(found)? {
                             return Ok(BattleEnd::Escaped);
@@ -1522,19 +1218,10 @@ impl Hunt {
 
     /// Hunt until a target is found, the user stops it, or something fails.
     fn run(&mut self) -> (bool, bool, String, String) {
-        self.last_normal = Instant::now();
-        self.clear_home();
-        let intro = if self.route.is_empty() {
-            format!(
-                "Hunting {}. Stand in the grass and keep the game in front.",
-                self.targets.join(", ")
-            )
-        } else {
-            format!(
-                "Hunting {}. On the saved route: repeating it in a loop. Keep the game in front.",
-                self.targets.join(", ")
-            )
-        };
+        let intro = format!(
+            "Hunting {}. Stand in the grass and keep the game in front.",
+            self.targets.join(", ")
+        );
         self.log(&intro);
         loop {
             let run_button = match self.seek() {
@@ -1544,10 +1231,11 @@ impl Hunt {
             self.encounters += 1;
             (self.sink)(HuntEvent::Encounters(self.encounters));
             self.log(&format!("Battle found. Encounter #{}", self.encounters));
+            self.set_phase("In battle");
             match self.battle(Some(run_button)) {
                 Ok(BattleEnd::Escaped) => {
-                    self.log("Left the battle. Walking off the cooldown.");
-                    if let Err(halt) = self.cooldown() {
+                    self.log("Left the battle. Looking for the next clock or !.");
+                    if let Err(halt) = self.after_battle() {
                         return self.finish_halt(halt);
                     }
                 }

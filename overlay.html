@@ -111,6 +111,19 @@
         color: #cbd5e1;
         background: rgba(148, 163, 184, 0.16);
       }
+      .phase {
+        font-size: 11px;
+        font-weight: 600;
+        color: #a5b4fc;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 150px;
+        flex: none;
+      }
+      .phase:empty {
+        display: none;
+      }
       .targets {
         margin-left: auto;
         min-width: 0;
@@ -141,6 +154,7 @@
         <span class="stat-label">per hour</span>
       </div>
       <span class="state idle" id="ovState">Idle</span>
+      <span class="phase" id="ovPhase"></span>
       <div class="targets" id="ovTargets"></div>
     </div>
     <script type="module" src="/src/overlay.js"></script>

@@ -289,7 +289,7 @@ fn clock(seconds: u64) -> String {
 
 /// Message sent when a hunt starts. `hunter` is the Display[Username] label,
 /// or empty for "Eleon Hunter".
-pub fn started_text(targets: &[String], route: Option<&str>, hunter: &str) -> String {
+pub fn started_text(targets: &[String], hunter: &str) -> String {
     let names = title_list(targets);
     let hunter = clip(hunter, 48);
     let who = if hunter.is_empty() {
@@ -297,13 +297,7 @@ pub fn started_text(targets: &[String], route: Option<&str>, hunter: &str) -> St
     } else {
         format!("**{hunter}**")
     };
-    match route {
-        Some(name) if !name.trim().is_empty() => format!(
-            "{who} started hunting **{names}** on the saved route **{}**.",
-            name.trim()
-        ),
-        _ => format!("{who} started hunting **{names}** in the grass."),
-    }
+    format!("{who} started hunting **{names}** in the grass.")
 }
 
 /// Message sent when a hunt ends: target or shiny found, paused, or stopped.
@@ -775,12 +769,12 @@ mod tests {
     #[test]
     fn writes_messages() {
         let targets = vec!["merringe".to_string(), "puppetear".to_string()];
-        let start = started_text(&targets, None, "");
+        let start = started_text(&targets, "");
         assert!(start.contains("Merringe, Puppetear") && start.contains("in the grass"));
         assert!(start.starts_with("**Eleon Hunter** started"));
-        let on_route = started_text(&targets, Some("Flower patch"), "Display[Username]");
-        assert!(on_route.contains("saved route **Flower patch**"));
-        assert!(on_route.starts_with("**Display[Username]** started"));
+        let named = started_text(&targets, "Display[Username]");
+        assert!(named.contains("started hunting **Merringe, Puppetear**"));
+        assert!(named.starts_with("**Display[Username]** started"));
 
         let found = finished_text(true, false, "merringe", "", 23, 125);
         assert_eq!(found, "**Merringe** found! 23 encounters in 2m 05s.");

@@ -8,7 +8,6 @@
 //! hotkeys and the small bridge that lets a "Hunt" button on the Wiki page
 //! select an Eleon in the local UI.
 
-mod routes;
 mod settings;
 mod updater;
 mod webhook;
@@ -42,7 +41,7 @@ const WIKI_WEBVIEW: &str = "wiki";
 const MAIN_WINDOW: &str = "main";
 /// Small always-on-top stats bar shown over the game while hunting.
 const OVERLAY_WINDOW: &str = "overlay";
-const OVERLAY_WIDTH: f64 = 520.0;
+const OVERLAY_WIDTH: f64 = 680.0;
 const OVERLAY_HEIGHT: f64 = 58.0;
 /// How many past hunts are kept in hunts.json.
 const HUNTS_LIMIT: usize = 100;
@@ -148,6 +147,8 @@ struct HuntState {
     target: Option<String>,
     targets: Vec<String>,
     status: String,
+    /// What the hunter is doing now ("Looking around", "Waiting for the !", ...).
+    phase: String,
     encounters: u32,
     found: bool,
     paused: bool,
@@ -217,6 +218,7 @@ struct HuntProgress {
     target: Option<String>,
     targets: Vec<String>,
     status: String,
+    phase: String,
     encounters: u32,
     found: bool,
     paused: bool,
@@ -230,6 +232,7 @@ impl Default for HuntProgress {
             target: None,
             targets: Vec::new(),
             status: "Ready.".to_string(),
+            phase: String::new(),
             encounters: 0,
             found: false,
             paused: false,
@@ -250,13 +253,6 @@ struct AppState {
     ready_targets: Mutex<Vec<String>>,
     progress: Mutex<HuntProgress>,
     hunt: Mutex<Option<RunningHunt>>,
-    /// Saved routes and the walking choice (routes.json).
-    routes: Mutex<routes::RoutesFile>,
-    /// A finished recording waiting for a name and Save.
-    pending_route: Mutex<Vec<eleon_core::route::RouteStep>>,
-    /// True after "New route": the Start/Stop keys record and stop a new
-    /// route even when a saved route is selected.
-    new_route: Mutex<bool>,
     layout_tx: Mutex<Option<Sender<()>>>,
 }
 
@@ -272,6 +268,7 @@ impl AppState {
             target: progress.target,
             targets: progress.targets,
             status: progress.status,
+            phase: progress.phase,
             encounters: progress.encounters,
             found: progress.found,
             paused: progress.paused,
@@ -287,6 +284,7 @@ impl HuntProgress {
             target: self.target.clone(),
             targets: self.targets.clone(),
             status: self.status.clone(),
+            phase: self.phase.clone(),
             encounters: self.encounters,
             found: self.found,
             paused: self.paused,
@@ -690,26 +688,6 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     }
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
 
-    if eleon_core::recording_status().recording {
-        return Err("Stop recording the route first.".to_string());
-    }
-
-    // Saved route mode: the steps of the picked route. Grass mode paces in the
-    // grass as before.
-    let route_pick: Option<(String, Vec<eleon_core::route::RouteStep>)> = {
-        let state = app.state::<AppState>();
-        let file = state.routes.lock().unwrap();
-        if file.mode == "route" {
-            let steps = file.selected_steps();
-            if steps.is_empty() {
-                return Err("Pick a saved route first, or switch back to In the grass.".to_string());
-            }
-            Some((file.selected.clone(), steps))
-        } else {
-            None
-        }
-    };
-
     // Every catchable Eleon from the local catalog: the hunter uses the whole
     // list to tell another Eleon (for example Merringe) from a misread of a
     // target. "Stop at any Eleon of this rarity" adds the chosen rarities to
@@ -757,6 +735,7 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
         progress.target = picked.first().cloned();
         progress.targets = picked.clone();
         progress.status = "Hunting...".to_string();
+        progress.phase = String::new();
         progress.encounters = 0;
         progress.found = false;
         progress.paused = false;
@@ -774,12 +753,22 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     let alert_discord = settings.discord_name.trim().to_string();
     let alert_discord_id = settings.discord_id.trim().to_string();
     let alert_cards = cards.clone();
-    let alert_route = route_pick.as_ref().map(|(name, _)| name.clone());
     let sink = move |event: eleon_core::HuntEvent| match event {
         eleon_core::HuntEvent::Log(line) => emit_log(&sink_app, line),
         eleon_core::HuntEvent::Encounters(count) => {
             let state = sink_app.state::<AppState>();
             state.progress.lock().unwrap().encounters = count;
+            emit_state(&sink_app);
+        }
+        eleon_core::HuntEvent::Phase(phase) => {
+            let state = sink_app.state::<AppState>();
+            {
+                let mut progress = state.progress.lock().unwrap();
+                progress.phase = phase.clone();
+                if progress.running {
+                    progress.status = format!("Hunting — {phase}");
+                }
+            }
             emit_state(&sink_app);
         }
         eleon_core::HuntEvent::Finished {
@@ -794,6 +783,7 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
                 progress.running = false;
                 progress.found = found;
                 progress.paused = paused;
+                progress.phase.clear();
                 progress.status = if found {
                     format!("Found {}! Macro stopped.", title_case(&target))
                 } else {
@@ -894,17 +884,12 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
     let options = eleon_core::HuntOptions {
         chime: settings.chime,
         chime_volume: settings.chime_volume as f32 / 100.0,
-        walk_back: settings.walk_back,
-        walk_back_seconds: settings.walk_back_minutes as f32 * 60.0,
         keep_awake: settings.keep_awake,
+        focus_guard: settings.focus_guard,
         pause_unclear: settings.pause_unclear,
         anti_afk: settings.anti_afk,
         anti_afk_seconds: settings.anti_afk_minutes as f32 * 60.0,
         shiny_alert: settings.shiny_alert,
-        route: route_pick
-            .as_ref()
-            .map(|(_, steps)| steps.clone())
-            .unwrap_or_default(),
         known_names: known,
     };
 
@@ -917,7 +902,7 @@ fn start_hunt_internal(app: &AppHandle, names: &[String]) -> Result<(), String> 
             }
             show_overlay(app, true);
             if let Some(url) = start_alert_url {
-                let text = webhook::started_text(&alert_targets, alert_route.as_deref(), &start_hunter);
+                let text = webhook::started_text(&alert_targets, &start_hunter);
                 std::thread::spawn(move || {
                     let _ = webhook::send(&url, &text);
                 });
@@ -966,16 +951,6 @@ fn stop_hunt_internal(app: &AppHandle) {
     }
 }
 
-/// True when the Start and Stop keys record and stop a route instead of
-/// starting and stopping a hunt: while no saved route is selected, or after
-/// "New route" was pressed.
-fn hotkeys_record(state: &AppState) -> bool {
-    if *state.new_route.lock().unwrap() {
-        return true;
-    }
-    state.routes.lock().unwrap().selected.is_empty()
-}
-
 fn handle_hotkey_start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let running = state.progress.lock().unwrap().running;
@@ -983,21 +958,6 @@ fn handle_hotkey_start(app: &AppHandle) {
         return;
     }
     let start_label = state.settings.lock().unwrap().start_key.label.clone();
-    if hotkeys_record(&state) {
-        // No saved route selected (or "New route"): the Start key records.
-        let layout = *state.layout.lock().unwrap();
-        if layout.view != View::Hunter {
-            emit_log(
-                app,
-                format!("{start_label} records a route on the Hunter page. Open Hunter first."),
-            );
-            return;
-        }
-        if let Err(message) = start_recording_internal(app) {
-            emit_log(app, &message);
-        }
-        return;
-    }
     let layout = *state.layout.lock().unwrap();
     if layout.view != View::Hunter {
         emit_log(
@@ -1019,15 +979,7 @@ fn handle_hotkey_start(app: &AppHandle) {
     }
 }
 
-/// The Stop key stops a recording when one is running; otherwise it stops
-/// the hunt.
 fn handle_hotkey_stop(app: &AppHandle) {
-    if eleon_core::recording_status().recording {
-        if let Err(message) = stop_recording_internal(app) {
-            emit_log(app, &message);
-        }
-        return;
-    }
     stop_hunt_internal(app);
 }
 
@@ -1316,213 +1268,8 @@ fn webhook_target(settings: &settings::Settings) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Routes and the activity log
+// The activity log
 // ---------------------------------------------------------------------------
-
-fn routes_path(app: &AppHandle) -> PathBuf {
-    data_dir(app).join(routes::FILE_NAME)
-}
-
-/// Tell the page about the new routes list and return it.
-fn emit_routes(app: &AppHandle) -> routes::RoutesView {
-    let view = app.state::<AppState>().routes.lock().unwrap().view();
-    let _ = app.emit_to(APP_WEBVIEW, "routes-changed", view.clone());
-    view
-}
-
-/// Save routes.json, keep the new list in memory, and tell the page.
-fn store_routes(app: &AppHandle, next: routes::RoutesFile) -> Result<routes::RoutesView, String> {
-    routes::save(&routes_path(app), &next)?;
-    *app.state::<AppState>().routes.lock().unwrap() = next;
-    Ok(emit_routes(app))
-}
-
-#[tauri::command]
-fn get_routes(state: State<AppState>) -> routes::RoutesView {
-    state.routes.lock().unwrap().view()
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RecView {
-    recording: bool,
-    seconds: f32,
-    steps: u32,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PendingRoute {
-    seconds: f32,
-    steps: usize,
-}
-
-/// Start the route recorder. Remembers the current Start and Stop keys so
-/// the recorder never writes them into a route, and tells the page.
-fn start_recording_internal(app: &AppHandle) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    if state.progress.lock().unwrap().running {
-        return Err("Stop the hunt before you record a route.".to_string());
-    }
-    if eleon_core::recording_status().recording {
-        return Err("Already recording a route.".to_string());
-    }
-    let (start, stop) = {
-        let s = state.settings.lock().unwrap();
-        (s.start_key.code, s.stop_key.code)
-    };
-    eleon_core::set_ignored_keys(&[start, stop]);
-    eleon_core::start_recording()?;
-    state.pending_route.lock().unwrap().clear();
-    let _ = app.emit_to(
-        APP_WEBVIEW,
-        "recording-changed",
-        RecView {
-            recording: true,
-            seconds: 0.0,
-            steps: 0,
-        },
-    );
-    Ok(())
-}
-
-/// Stop the recorder and keep the steps until they get a name or are thrown
-/// away. Says so when nothing was walked.
-fn stop_recording_internal(app: &AppHandle) -> Result<PendingRoute, String> {
-    let state = app.state::<AppState>();
-    let raw = eleon_core::take_recording();
-    let steps = eleon_core::route::clean_steps(&raw);
-    let seconds = eleon_core::route::total_seconds(&steps);
-    let _ = app.emit_to(
-        APP_WEBVIEW,
-        "recording-changed",
-        RecView {
-            recording: false,
-            seconds: 0.0,
-            steps: 0,
-        },
-    );
-    if steps.is_empty() || seconds < 0.2 {
-        state.pending_route.lock().unwrap().clear();
-        let (start, stop) = {
-            let s = state.settings.lock().unwrap();
-            (s.start_key.label.clone(), s.stop_key.label.clone())
-        };
-        return Err(format!(
-            "Nothing was recorded. Press {start} to record, walk in Roblox (hold the right mouse button to turn the camera), then press {stop} to stop."
-        ));
-    }
-    let count = steps.len();
-    *state.pending_route.lock().unwrap() = steps;
-    let info = PendingRoute {
-        seconds: (seconds * 10.0).round() / 10.0,
-        steps: count,
-    };
-    let _ = app.emit_to(APP_WEBVIEW, "route-pending", info.clone());
-    Ok(info)
-}
-
-#[tauri::command]
-fn start_recording(app: AppHandle) -> Result<(), String> {
-    start_recording_internal(&app)
-}
-
-#[tauri::command]
-fn get_recording() -> RecView {
-    let status = eleon_core::recording_status();
-    RecView {
-        recording: status.recording,
-        seconds: (status.seconds * 10.0).round() / 10.0,
-        steps: status.steps,
-    }
-}
-
-#[tauri::command]
-fn stop_recording(app: AppHandle) -> Result<PendingRoute, String> {
-    stop_recording_internal(&app)
-}
-
-#[tauri::command]
-fn save_recording(app: AppHandle, state: State<AppState>, name: String) -> Result<routes::RoutesView, String> {
-    let steps = state.pending_route.lock().unwrap().clone();
-    if steps.is_empty() {
-        return Err("Record a route first, then save it.".to_string());
-    }
-    let next = {
-        let file = state.routes.lock().unwrap();
-        routes::add_route(&file, &name, &steps, now_ms())?
-    };
-    let view = store_routes(&app, next)?;
-    state.pending_route.lock().unwrap().clear();
-    *state.new_route.lock().unwrap() = false;
-    Ok(view)
-}
-
-#[tauri::command]
-fn cancel_recording(app: AppHandle, state: State<AppState>) {
-    eleon_core::cancel_recording();
-    state.pending_route.lock().unwrap().clear();
-    *state.new_route.lock().unwrap() = false;
-    let _ = app.emit_to(
-        APP_WEBVIEW,
-        "recording-changed",
-        RecView {
-            recording: false,
-            seconds: 0.0,
-            steps: 0,
-        },
-    );
-}
-
-/// "New route": the Start and Stop keys record and stop a new route, even
-/// when a saved route is selected. `armed = false` cancels it again.
-#[tauri::command]
-fn set_new_route(app: AppHandle, state: State<AppState>, armed: bool) -> Result<(), String> {
-    if armed {
-        if state.progress.lock().unwrap().running {
-            return Err("Stop the hunt before you record a route.".to_string());
-        }
-        if eleon_core::recording_status().recording {
-            return Err("Already recording a route.".to_string());
-        }
-        if !state.pending_route.lock().unwrap().is_empty() {
-            return Err("Save or discard the recorded route first.".to_string());
-        }
-    } else if eleon_core::recording_status().recording {
-        // Cancel a recording that has not stopped yet.
-        eleon_core::cancel_recording();
-        let _ = app.emit_to(
-            APP_WEBVIEW,
-            "recording-changed",
-            RecView {
-                recording: false,
-                seconds: 0.0,
-                steps: 0,
-            },
-        );
-    }
-    *state.new_route.lock().unwrap() = armed;
-    Ok(())
-}
-
-#[tauri::command]
-fn delete_route(app: AppHandle, state: State<AppState>, name: String) -> Result<routes::RoutesView, String> {
-    let next = routes::remove_route(&state.routes.lock().unwrap(), &name);
-    store_routes(&app, next)
-}
-
-#[tauri::command]
-fn select_route(
-    app: AppHandle,
-    state: State<AppState>,
-    mode: String,
-    name: String,
-) -> Result<routes::RoutesView, String> {
-    let next = routes::select(&state.routes.lock().unwrap(), &mode, &name)?;
-    let view = store_routes(&app, next)?;
-    *state.new_route.lock().unwrap() = false;
-    Ok(view)
-}
 
 fn log_stamp() -> String {
     #[cfg(windows)]
@@ -1938,9 +1685,6 @@ pub fn run() {
             ready_targets: Mutex::new(Vec::new()),
             progress: Mutex::new(HuntProgress::default()),
             hunt: Mutex::new(None),
-            routes: Mutex::new(routes::RoutesFile::default()),
-            pending_route: Mutex::new(Vec::new()),
-            new_route: Mutex::new(false),
             layout_tx: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
@@ -1965,18 +1709,9 @@ pub fn run() {
             get_version,
             check_update,
             install_update,
-            get_routes,
-            start_recording,
-            get_recording,
-            stop_recording,
-            save_recording,
-            cancel_recording,
-            delete_route,
-            select_route,
             save_log,
             test_webhook,
-            save_names,
-            set_new_route
+            save_names
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -2056,12 +1791,10 @@ pub fn run() {
                 settings::StartPage::Wiki => View::Wiki,
                 settings::StartPage::Hunter => View::Hunter,
             };
-            let saved_routes = routes::load(&routes_path(&handle));
             {
                 let state = app.state::<AppState>();
                 *state.settings.lock().unwrap() = saved;
                 *state.settings_problem.lock().unwrap() = settings_problem;
-                *state.routes.lock().unwrap() = saved_routes;
                 *state.layout.lock().unwrap() = Layout {
                     view: start_view,
                     sidebar_open: true,

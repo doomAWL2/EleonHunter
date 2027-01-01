@@ -72,17 +72,8 @@ const real = {
   getVersion: () => invokeReal("get_version"),
   checkUpdate: () => invokeReal("check_update"),
   installUpdate: (url) => invokeReal("install_update", { url }),
-  getRoutes: () => invokeReal("get_routes"),
-  startRecording: () => invokeReal("start_recording"),
-  getRecording: () => invokeReal("get_recording"),
-  stopRecording: () => invokeReal("stop_recording"),
-  saveRecording: (name) => invokeReal("save_recording", { name: String(name ?? "") }),
-  cancelRecording: () => invokeReal("cancel_recording"),
-  deleteRoute: (name) => invokeReal("delete_route", { name: String(name ?? "") }),
-  selectRoute: (mode, name) => invokeReal("select_route", { mode: String(mode ?? "grass"), name: String(name ?? "") }),
   saveLog: (text) => invokeReal("save_log", { text: String(text ?? "") }),
   testWebhook: (url) => invokeReal("test_webhook", { url: String(url ?? "") }),
-  newRoute: (armed) => invokeReal("set_new_route", { armed: !!armed }),
   saveNames: (discordName, robloxName, discordId) =>
     invokeReal("save_names", {
       discordName: String(discordName ?? ""),

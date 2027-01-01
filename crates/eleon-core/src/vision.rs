@@ -422,6 +422,33 @@ pub fn find_timer(frame: &Frame) -> Option<(f32, f32)> {
     best.map(|(x, y, _)| (x, y))
 }
 
+/// True when a clock marker's ground point is close to the character (the
+/// middle of the screen), so the hunter stands there and taps A and D in
+/// place until the countdown starts.
+pub fn on_spot(x: f32, y: f32) -> bool {
+    (x - 0.5).abs() <= 0.13 && y >= 0.53
+}
+
+/// Keys for one diagonal pacing step (0 = up-right, 1 = down-right,
+/// 2 = down-left, 3 = up-left). Empty when that way is not grassy, so the
+/// hunter steps toward thicker grass instead.
+pub fn diagonal_keys(scores: &[f32; 8], grass_level: f32, dir: usize) -> Vec<char> {
+    let way = [1usize, 3, 5, 7][dir % 4];
+    if scores[way] < grass_level {
+        return Vec::new();
+    }
+    let (right, down) = WAYS[way];
+    let mut keys = Vec::new();
+    if right != 0 {
+        keys.push(if right > 0 { 'd' } else { 'a' });
+    }
+    if down != 0 {
+        keys.push(if down > 0 { 's' } else { 'w' });
+    }
+    keys.sort_unstable();
+    keys
+}
+
 /// Keys that walk from the middle of the screen toward (x, y), diagonals included.
 pub fn towards(x: f32, y: f32) -> Vec<char> {
     let dx = (x - 0.5) * 16.0;
@@ -634,6 +661,31 @@ mod tests {
         let mut ui = filled(960, 540, 65, 175, 60);
         fill_rect(&mut ui, 820, 100, 844, 124, 240, 240, 240);
         assert!(find_timer(&ui).is_none());
+    }
+
+    #[test]
+    fn finds_when_the_clock_is_on_the_spot() {
+        assert!(on_spot(0.5, 0.6));
+        assert!(on_spot(0.58, 0.54));
+        assert!(!on_spot(0.80, 0.6));
+        assert!(!on_spot(0.5, 0.4));
+    }
+
+    #[test]
+    fn diagonal_keys_follow_the_grass() {
+        let all = [0.9f32; 8];
+        assert_eq!(diagonal_keys(&all, 0.2, 0), vec!['d', 'w']);
+        assert_eq!(diagonal_keys(&all, 0.2, 1), vec!['d', 's']);
+        assert_eq!(diagonal_keys(&all, 0.2, 2), vec!['a', 's']);
+        assert_eq!(diagonal_keys(&all, 0.2, 3), vec!['a', 'w']);
+        // Opposite directions: a+s flips to d+w.
+        let a = diagonal_keys(&all, 0.2, 2);
+        let b = diagonal_keys(&all, 0.2, 0);
+        assert_eq!(a.len(), 2);
+        assert_eq!(b.len(), 2);
+        // No grass in that way: empty.
+        let none = [0f32; 8];
+        assert!(diagonal_keys(&none, 0.2, 2).is_empty());
     }
 
     #[test]

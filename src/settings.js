@@ -12,9 +12,8 @@ export const DEFAULT_SETTINGS = {
   checkUpdates: true,
   chime: true,
   chimeVolume: 70,
-  walkBack: true,
-  walkBackMinutes: 5,
   keepAwake: true,
+  focusGuard: true,
   pauseUnclear: true,
   antiAfk: true,
   antiAfkMinutes: 5,
@@ -130,9 +129,8 @@ function normalize(raw) {
     checkUpdates: s.checkUpdates !== false,
     chime: s.chime !== false,
     chimeVolume: clamp(Math.round(num(s.chimeVolume, d.chimeVolume)), 0, 100),
-    walkBack: s.walkBack !== false,
-    walkBackMinutes: clamp(Math.round(num(s.walkBackMinutes, d.walkBackMinutes)), 1, 30),
     keepAwake: s.keepAwake !== false,
+    focusGuard: s.focusGuard !== false,
     pauseUnclear: s.pauseUnclear !== false,
     antiAfk: s.antiAfk !== false,
     antiAfkMinutes: clamp(Math.round(num(s.antiAfkMinutes, d.antiAfkMinutes)), 1, 15),
@@ -577,14 +575,12 @@ export function createSettingsPage({ container, onChange }) {
     hunt.append(
       toggleRow("chime", "Chime when the target is found", "Plays the three-note chime when the right Eleon shows up."),
       rangeRow("chimeVolume", "Chime volume", "How loud the chime plays.", { min: 0, max: 100, step: 5, suffix: "%" }),
-      toggleRow("walkBack", "Walk back after no encounter", "If no real battle happens for a while, the hunter walks back to the last spot."),
-      numberRow("walkBackMinutes", "Walk back after", "Minutes without a battle before walking back.", {
-        min: 1,
-        max: 30,
-        suffix: "minutes",
-        disabled: !current.walkBack,
-      }),
       toggleRow("keepAwake", "Keep the screen awake while hunting", "Stops Windows from turning off the screen or sleeping during a hunt."),
+      toggleRow(
+        "focusGuard",
+        "Pause when Roblox is not the front window",
+        "If you click another window (Discord, your browser, Eleon Hunter), the hunter lets go of every key and waits. It continues by itself when you click back into Roblox. This keeps its keys and clicks out of other programs."
+      ),
       toggleRow(
         "pauseUnclear",
         "Pause when not sure what it found",
